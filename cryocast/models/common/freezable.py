@@ -20,6 +20,19 @@ class Freezable(nn.Module):
         self.frozen = True
         return self.eval()
 
+    def unfreeze(self) -> Self:
+        """Unfreeze this module and every frozen module inside it.
+
+        The training mode does not change. A parent that calls `train()` switches the
+        module back to training mode.
+        """
+        for parameter in self.parameters():
+            parameter.requires_grad = True
+        for module in self.modules():
+            if isinstance(module, Freezable):
+                module.frozen = False
+        return self
+
     @override
     def train(self, mode: bool = True) -> Self:
         """Set training mode, but keep a frozen module in eval mode."""

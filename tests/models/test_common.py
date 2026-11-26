@@ -95,6 +95,20 @@ class TestFreezable:
         assert not any(p.requires_grad for p in block.parameters())
         assert not any(m.training for m in block.modules())
 
+    def test_unfreeze_restores_frozen_children(self) -> None:
+        parent = _FreezableBlock()
+        child = _FreezableBlock().freeze()
+        parent.add_module("child", child)
+        parent.freeze()
+
+        assert parent.unfreeze() is parent
+        parent.train()
+
+        assert not parent.frozen
+        assert not child.frozen
+        assert all(p.requires_grad for p in parent.parameters())
+        assert all(m.training for m in parent.modules())
+
     def test_frozen_module_stays_in_eval_mode(self) -> None:
         block = _FreezableBlock().freeze()
         assert block.train() is block

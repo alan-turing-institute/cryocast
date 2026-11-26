@@ -1,50 +1,48 @@
-import copy
-import dataclasses
 import logging
-from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, ClassVar
-
-import hydra
-from omegaconf import DictConfig
 
 from cryocast.losses import LeadTimeWeightedLoss
 from cryocast.models import BaseModel
-from cryocast.models.encoders import EncoderCollection
-from cryocast.models.finalisers import Finaliser
-from cryocast.types import DataContext, TensorNTCHW, TrainingContext
-
-from .encoder_stage import EncoderStage
+from cryocast.types import TensorNTCHW
 
 if TYPE_CHECKING:
     from cryocast.models.decoders import BaseDecoder
+    from cryocast.models.encoders import EncoderCollection
+    from cryocast.models.finalisers import Finaliser
 
 logger = logging.getLogger(__name__)
 
 
 class DecoderStage(BaseModel):
     # Parameters that should be excluded from hyperparameter logging
-    ignored_hparams: ClassVar[frozenset[str]] = BaseModel.ignored_hparams | {"encoders"}
+    ignored_hparams: ClassVar[frozenset[str]] = BaseModel.ignored_hparams | {
+        "decoder",
+        "encoders",
+        "finaliser",
+    }
 
     def __init__(
         self,
-        decoder: DictConfig,
-        encoders: list[EncoderStage],
-        target_dataset_name: str,
-        target_variable_indices: list[int],
-        finaliser: Mapping[str, Any] | None = None,
-        mask_dir: str | None = None,
+        *,
+        encoders: "EncoderCollection",
+        decoder: "BaseDecoder",
+        finaliser: "Finaliser",
         **kwargs: Any,
     ) -> None:
-        """Initialise a DecoderStage with frozen encoders and a trainable decoder.
+        """Initialise a DecoderStage that trains a decoder on frozen encoders.
 
-        The finaliser is trained with the decoder, since a learned skip connection has
-        weights.
+        The stage trains the modules that it is given, so give it the modules of the
+        full model to train that model. The finaliser is trained with the decoder,
+        since a learned skip connection has weights.
+
+        Args:
+            encoders: The encoders, which are frozen.
+            decoder: The decoder to train, which is unfrozen.
+            finaliser: The finaliser to train, which is unfrozen.
+            **kwargs: Forwarded to `BaseModel`.
+
         """
-        super().__init__(
-            mask_dir=mask_dir,
-            target_variable_indices=target_variable_indices,
-            **kwargs,
-        )
+        super().__init__(**kwargs)
 
         # This stage trains on a single time step so lead-time weighting is a no-op
         if isinstance(self.loss_fn, LeadTimeWeightedLoss):
@@ -60,58 +58,10 @@ class DecoderStage(BaseModel):
             msg = f"DecoderStage requires at least two history steps: found {self.n_history_steps}."
             raise ValueError(msg)
 
-        # Copy encoders from EncoderStages, freeze their parameters and register them.
-        self.encoders = EncoderCollection(
-            [copy.deepcopy(encoder.encoder) for encoder in encoders]
-        ).freeze()
-
-        # Decode from combined latent space to the configured output space
-        self.target_name = target_dataset_name
-        self.decoder: BaseDecoder = hydra.utils.instantiate(
-            decoder,
-            data_space_in=self.encoders.latent_space,
-            data_space_out=self.output_space,
-        )
-
-        # Add a finaliser, which is trained with the decoder
-        self.finaliser = Finaliser(
-            data_space=self.output_space, mask_dir=mask_dir, **(finaliser or {})
-        )
-
-    @classmethod
-    def from_template(
-        cls,
-        *,
-        data_context: DataContext,
-        training_context: TrainingContext,
-        decoder: DictConfig,
-        encoders: list[EncoderStage],
-        target_dataset_name: str,
-        finaliser: Mapping[str, Any] | None = None,
-    ) -> "DecoderStage":
-        """Create a DecoderStage from a list of trained EncoderStages.
-
-        Args:
-            data_context: The data context of the full model.
-            training_context: The training context of the full model.
-            decoder: Config for the trainable decoder.
-            encoders: Trained EncoderStages, one for each input.
-            target_dataset_name: Name of the dataset that holds the target.
-            finaliser: Options for the finaliser.
-
-        """
-        stage_context = dataclasses.replace(
-            data_context, input_spaces=[e.encoder.data_space_in for e in encoders]
-        )
-        return cls(
-            **stage_context.to_kwargs(),
-            **training_context.to_kwargs(),
-            decoder=decoder,
-            encoders=encoders,
-            finaliser=finaliser,
-            name=f"{target_dataset_name}_decoder".replace("-", "_"),
-            target_dataset_name=target_dataset_name,
-        )
+        # Decode from the combined latent space of the frozen encoders to the output
+        self.encoders = encoders.freeze()
+        self.decoder = decoder.unfreeze()
+        self.finaliser = finaliser.unfreeze()
 
     def forward(self, inputs: dict[str, TensorNTCHW]) -> TensorNTCHW:
         """Forward step of the model.
@@ -142,10 +92,10 @@ class DecoderStage(BaseModel):
             name: batch[name][:, -1, :, :, :].unsqueeze(1)
             for name in self.encoders.names
         } | {
-            "target": batch[self.target_name][
+            "target": batch[self.output_space.name][
                 :, -1, self.target_variable_indices, :, :
             ].unsqueeze(1),
-            "persistence": batch[self.target_name][
+            "persistence": batch[self.output_space.name][
                 :, -2, self.target_variable_indices, :, :
             ].unsqueeze(1),
         }

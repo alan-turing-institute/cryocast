@@ -1,7 +1,8 @@
 # Run multistage training
 
 Multistage training is an alternative to [normal training](./train.md) for `EncodeProcessDecode` models.
-Instead of training the full model in one pass, each component is trained in isolation before the weights are loaded into the full model for a final finetuning step.
+Instead of training the full model in one pass, each component is trained in isolation before a final finetuning step trains the full model.
+Each stage uses the modules of the full model and freezes the modules that it does not train, so the full model gets the weights of each stage directly.
 This can be useful when the model is large, when encoder inputs have very different characteristics, or when you want finer control over the training of individual components.
 
 ## The four stages
@@ -29,7 +30,7 @@ The processor is trained with frozen encoders and decoder from stages 1–2.
 
 **Stage 4 - Finetune**
 
-Pretrained weights are loaded into the full `EncodeProcessDecode` model and the entire model is trained end-to-end.
+The modules of the full `EncodeProcessDecode` model are unfrozen and the entire model is trained end-to-end.
 
 Some processors calculate their loss in latent space, for example `DiffusionProcessor`.
 To train the decoder in this stage, set `loss_weights.reconstruction` or `loss_weights.prediction` (or both) above `0`.
@@ -44,7 +45,8 @@ See [Loss in latent space](./add-a-processor.md#loss-in-latent-space).
 uv run cryocast train --multistage
 ```
 
-A checkpoint is saved at the end of each stage. To resume a partially completed run, pass `--checkpoint-dir` pointing at the checkpoint directory from the original run - any stage whose checkpoint already exists there will be skipped:
+A checkpoint is saved at the end of each stage. To resume a partially completed run, pass `--checkpoint-dir` pointing at the checkpoint directory from the original run - any stage whose checkpoint already exists there will be skipped, and its weights are loaded from that checkpoint.
+The model config must be the same as in the original run, or the weights do not load:
 
 ```bash
 uv run cryocast train --multistage --checkpoint-dir ${BASE_DIR}/training/wandb/run-<date>-<id>/checkpoints

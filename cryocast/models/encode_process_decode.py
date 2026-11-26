@@ -1,6 +1,6 @@
 import logging
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, Self
 
 import hydra
 import torch
@@ -202,6 +202,20 @@ class EncodeProcessDecode(BaseModel):
             )
             state_dict = {k: v for k, v in state_dict.items() if k not in stale}
         return super().load_state_dict(state_dict, *args, **kwargs)
+
+    @override
+    def unfreeze(self) -> Self:
+        """Unfreeze all modules, apart from those that the training objective cannot train.
+
+        Multistage training freezes the modules that a stage does not train. Call this
+        before the model trains end to end.
+        """
+        for module in (self.encoders, self.decoder, self.finaliser):
+            module.unfreeze()
+        # Set every parameter to trainable and switch the model to training mode
+        super().unfreeze()
+        self.objective.freeze_untrainable(self)
+        return self
 
     @property
     @override

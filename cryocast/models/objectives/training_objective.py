@@ -40,3 +40,13 @@ class TrainingObjective(ABC):
             The prediction, with the same shape as the target, and the scalar loss.
 
         """
+
+    def freeze_untrainable(self, model: "EncodeProcessDecode") -> None:  # noqa: B027
+        """Freeze the modules of the model that this objective cannot train.
+
+        The default objective trains all modules, so it freezes nothing.
+
+        Args:
+            model: The model that owns this objective.
+
+        """

@@ -1,13 +1,17 @@
 import dataclasses
 import logging
+from collections.abc import Callable
 from typing import Any
 
 import pytest
 import torch
 from omegaconf import DictConfig, OmegaConf
 
-from cryocast.models.multistage import DecoderStage, EncoderStage
-from cryocast.types import DataContext, TrainingContext
+from cryocast.models.decoders import NaiveLinearDecoder
+from cryocast.models.encoders import BaseEncoder, EncoderCollection
+from cryocast.models.finalisers import Finaliser
+from cryocast.models.multistage import DecoderStage
+from cryocast.types import DataContext, DataSpace, TrainingContext
 
 
 class TestDecoderStage:
@@ -43,22 +47,14 @@ class TestDecoderStage:
 
     def test_forward_applies_finaliser_with_persistence_anchor(
         self,
-        data_context: DataContext,
-        training_context: TrainingContext,
-        encoder_stage: EncoderStage,
+        make_decoder_stage: Callable[..., DecoderStage],
+        encoders: EncoderCollection,
         cfg_input_space: DictConfig,
         cfg_output_space: DictConfig,
     ) -> None:
         """With an additive skip connection, a zero decoder output gives persistence."""
-        decoder_stage = DecoderStage.from_template(
-            data_context=data_context,
-            training_context=training_context,
-            decoder=DictConfig(
-                {"_target_": "cryocast.models.decoders.NaiveLinearDecoder"}
-            ),
-            finaliser={"skip_connection": {"method": "additive"}},
-            encoders=[encoder_stage],
-            target_dataset_name="target",
+        decoder_stage = make_decoder_stage(
+            encoders, finaliser={"skip_connection": {"method": "additive"}}
         )
         for parameter in decoder_stage.decoder.parameters():
             torch.nn.init.zeros_(parameter)
@@ -85,9 +81,9 @@ class TestDecoderStage:
     @pytest.mark.parametrize("n_history_steps", [2, 3], ids=["2-steps", "3-steps"])
     def test_process_batch_aligns_timesteps(
         self,
+        make_decoder_stage: Callable[..., DecoderStage],
         data_context: DataContext,
-        training_context: TrainingContext,
-        encoder_stage: EncoderStage,
+        encoders: EncoderCollection,
         *,
         skip_connection: dict[str, str] | None,
         n_history_steps: int,
@@ -97,15 +93,10 @@ class TestDecoderStage:
         # Predict only channel 2 of a 3-channel target group, so that the selection of
         # target variables is visible in the processed batch.
         context = dataclasses.replace(data_context, target_variable_indices=[2])
-        decoder_stage = DecoderStage.from_template(
-            data_context=context,
-            training_context=training_context,
-            decoder=DictConfig(
-                {"_target_": "cryocast.models.decoders.NaiveLinearDecoder"}
-            ),
+        decoder_stage = make_decoder_stage(
+            encoders,
+            context=context,
             finaliser={"skip_connection": skip_connection},
-            encoders=[encoder_stage],
-            target_dataset_name="target",
         )
         batch_size = 2
         test_input = torch.rand(
@@ -143,27 +134,23 @@ class TestDecoderStage:
 
     def test_multiple_encoders_are_combined(
         self,
-        data_context: DataContext,
-        training_context: TrainingContext,
-        encoder_stage: EncoderStage,
-        second_encoder_stage: EncoderStage,
+        make_decoder_stage: Callable[..., DecoderStage],
+        make_encoder: Callable[[DataSpace], BaseEncoder],
         *,
-        cfg_decoder: DictConfig,
         cfg_input_space: DictConfig,
         cfg_output_space: DictConfig,
     ) -> None:
-        decoder_stage = DecoderStage.from_template(
-            data_context=data_context,
-            training_context=training_context,
-            decoder=cfg_decoder,
-            encoders=[encoder_stage, second_encoder_stage],
-            target_dataset_name="target",
+        # A second input with a different channel count
+        first_encoder = make_encoder(DataSpace.from_dict(cfg_input_space))
+        second_encoder = make_encoder(DataSpace(2, "second-input", (16, 16)))
+        decoder_stage = make_decoder_stage(
+            EncoderCollection([first_encoder, second_encoder])
         )
         # The decoder reads from the concatenation of all encoder latent spaces
         assert decoder_stage.encoders.names == ["test-input", "second-input"]
         assert decoder_stage.decoder.data_space_in.channels == (
-            encoder_stage.encoder.data_space_out.channels
-            + second_encoder_stage.encoder.data_space_out.channels
+            first_encoder.data_space_out.channels
+            + second_encoder.data_space_out.channels
         )
 
         batch_size = 2
@@ -178,8 +165,8 @@ class TestDecoderStage:
             "second-input": torch.rand(
                 batch_size,
                 n_history_steps,
-                second_encoder_stage.encoder.data_space_in.channels,
-                *second_encoder_stage.encoder.data_space_in.shape,
+                second_encoder.data_space_in.channels,
+                *second_encoder.data_space_in.shape,
             ),
             "target": torch.rand(
                 batch_size,
@@ -212,38 +199,21 @@ class TestDecoderStage:
     )
     def test_constructor_rejects_invalid_arguments(
         self,
-        encoder_stage: EncoderStage,
+        make_decoder_stage: Callable[..., DecoderStage],
+        data_context: DataContext,
+        encoders: EncoderCollection,
         *,
         n_history_steps: int,
         target_variable_indices: list[int],
         match: str,
-        cfg_decoder: DictConfig,
-        cfg_input_space: DictConfig,
-        cfg_output_space: DictConfig,
-        cfg_optimizer: DictConfig,
-        cfg_scheduler: DictConfig,
-        cfg_lr_scheduler: DictConfig,
-        cfg_loss: DictConfig,
-        cfg_metrics: list[dict[str, Any]],
     ) -> None:
+        context = dataclasses.replace(
+            data_context,
+            n_history_steps=n_history_steps,
+            target_variable_indices=target_variable_indices,
+        )
         with pytest.raises(ValueError, match=match):
-            DecoderStage(
-                decoder=cfg_decoder,
-                encoders=[encoder_stage],
-                target_dataset_name="target",
-                target_variable_indices=target_variable_indices,
-                hemisphere="north",
-                input_spaces=[cfg_input_space],
-                n_forecast_steps=1,
-                n_history_steps=n_history_steps,
-                name="test-target_decoder",
-                optimizer=cfg_optimizer,
-                output_space=cfg_output_space,
-                scheduler=cfg_scheduler,
-                lr_scheduler=cfg_lr_scheduler,
-                loss=cfg_loss,
-                metrics=cfg_metrics,
-            )
+            make_decoder_stage(encoders, context=context)
 
     def test_encoder_parameters_are_frozen(self, decoder_stage: DecoderStage) -> None:
         assert all(
@@ -264,36 +234,42 @@ class TestDecoderStage:
         assert decoder_stage.training
         assert all(not encoder.training for encoder in decoder_stage.encoders)
 
-    def test_from_template_builds_decoder_stage_from_encoder_stages(
+    def test_trains_the_modules_it_is_given(
         self,
         data_context: DataContext,
         training_context: TrainingContext,
-        encoder_stage: EncoderStage,
-        *,
-        cfg_decoder: DictConfig,
-        cfg_input_space: DictConfig,
-        cfg_output_space: DictConfig,
+        encoders: EncoderCollection,
         cfg_metrics: list[dict[str, Any]],
     ) -> None:
-        decoder_stage = DecoderStage.from_template(
-            data_context=data_context,
-            training_context=training_context,
-            decoder=cfg_decoder,
-            encoders=[encoder_stage],
-            target_dataset_name="target",
+        decoder = NaiveLinearDecoder(
+            data_space_in=encoders.latent_space,
+            data_space_out=data_context.output_space,
+        ).freeze()
+        # The gated skip connection has weights
+        finaliser = Finaliser(
+            data_space=data_context.output_space,
+            skip_connection={"method": "gated"},
+        ).freeze()
+
+        decoder_stage = DecoderStage(
+            **data_context.to_kwargs(),
+            **training_context.to_kwargs(),
+            decoder=decoder,
+            encoders=encoders,
+            finaliser=finaliser,
+            name="target_decoder",
         )
 
-        assert decoder_stage.hemisphere == encoder_stage.hemisphere
-        assert decoder_stage.n_forecast_steps == encoder_stage.n_forecast_steps
-        assert decoder_stage.n_history_steps == encoder_stage.n_history_steps
-        assert [s.to_dict() for s in decoder_stage.input_spaces] == [cfg_input_space]
-        assert decoder_stage.output_space.to_dict() == cfg_output_space
-        assert decoder_stage.encoders.names == ["test-input"]
+        assert decoder_stage.encoders is encoders
+        assert decoder_stage.decoder is decoder
+        assert decoder_stage.finaliser is finaliser
+        assert not decoder.frozen
+        assert not finaliser.frozen
+        assert all(p.requires_grad for p in finaliser.parameters())
         # Single-channel metrics skipped by the multi-channel encoder stage are restored
         assert set(decoder_stage.validation_metrics.keys()) == {
             spec["name"] for spec in cfg_metrics
         }
-        assert decoder_stage.name == "target_decoder"
 
     # Parametrizing `cfg_loss` overrides the shared fixture of that name, which the
     # `decoder_stage` fixture consumes even though this test does not request it. The

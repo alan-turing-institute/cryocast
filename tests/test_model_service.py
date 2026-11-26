@@ -3,28 +3,22 @@ import os
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, ClassVar, cast
+from typing import TYPE_CHECKING, Any, ClassVar, cast
 from unittest.mock import MagicMock, call
 
 import pytest
 import torch
-from lightning import Trainer
 from lightning.pytorch.callbacks import ModelCheckpoint
 from omegaconf import DictConfig, OmegaConf
 
 from cryocast.callbacks import MediaLoggingCallback, PredictionWriter
 from cryocast.model_service import ModelService
 from cryocast.model_service.checkpoints import CheckpointFile
-from cryocast.models import EncodeProcessDecode
-from cryocast.models.multistage import DecoderStage, EncoderStage, ProcessorStage
-from cryocast.types import (
-    DataContext,
-    DataSpace,
-    RolloutSpace,
-    RolloutStrategy,
-    SkipAnchorType,
-    TrainingContext,
-)
+from cryocast.models import BaseModel, EncodeProcessDecode
+from cryocast.types import DataSpace
+
+if TYPE_CHECKING:
+    from cryocast.models.multistage import DecoderStage, EncoderStage, ProcessorStage
 
 MAE_METRIC_CFG = {"name": "mae", "_target_": "cryocast.metrics.MAEPerForecastDay"}
 
@@ -79,96 +73,89 @@ class FakeModel:
         return model
 
 
-def _build_stages(
-    mask_dir: Path,
-) -> tuple[EncodeProcessDecode, EncoderStage, DecoderStage, ProcessorStage]:
-    """Build a real latent-diffusion model and each of its multistage stages.
+_CNN_ENCODER = {
+    "_target_": "cryocast.models.encoders.CNNEncoder",
+    "n_layers": 1,
+    "n_subblocks": 1,
+    "activation": "LeakyReLU",
+}
 
-    The CNNEncoder carries BatchNorm buffers, so the input encoder is stateful.
+
+def _build_multistage_service(mask_dir: Path) -> ModelService:
+    """Build a ModelService around a real latent-diffusion model.
+
+    The default CNNEncoder carries BatchNorm buffers, so the input encoder is stateful.
     """
-    space = DictConfig({"name": "sic", "channels": 1, "shape": [16, 16]})
-    encoder = DictConfig(
-        {
-            "_target_": "cryocast.models.encoders.CNNEncoder",
-            "n_layers": 1,
-            "n_subblocks": 1,
-            "activation": "LeakyReLU",
-        }
-    )
-    decoder = DictConfig({"_target_": "cryocast.models.decoders.NaiveLinearDecoder"})
-    processor = DictConfig(
-        {
-            "_target_": "cryocast.models.processors.DiffusionProcessor",
-            "timesteps": 2,
-            "start_out_channels": 8,
-            "time_embed_dim": 256,
-            "normalization": "none",
-            "dropout_rate": 0.0,
-            "loss": {"_target_": "torch.nn.MSELoss"},
-        }
-    )
-    data_context = DataContext(
-        hemisphere="north",
-        input_spaces=[DataSpace.from_dict(space)],
-        output_space=DataSpace.from_dict(space),
-        n_history_steps=2,
-        n_forecast_steps=2,
-        target_variable_indices=[0],
-        mask_dir=str(mask_dir),
-    )
-    training_context = TrainingContext(
-        loss={"_target_": "torch.nn.MSELoss"},
-        lr_scheduler={},
-        metrics=[],
-        optimizer={"_target_": "torch.optim.Adam", "lr": 1e-3},
-        scheduler={},
-    )
-    model = EncodeProcessDecode(
-        **data_context.to_kwargs(),
-        **training_context.to_kwargs(),
-        encoders=DictConfig({"latent_space": [16, 16], "sic": encoder}),
-        processor=processor,
-        decoder=decoder,
-        name="finetune-handover",
-    )
-    input_stage = EncoderStage.from_template(
-        data_context=data_context,
-        training_context=training_context,
-        channel_names=["sic"],
-        data_space_in=model.input_spaces[0],
-        decoder=decoder,
-        encoder=encoder,
-        latent_space=model.encoders[0].data_space_out.shape,
-    )
-    decoder_stage = DecoderStage.from_template(
-        data_context=data_context,
-        training_context=training_context,
-        decoder=decoder,
-        encoders=[input_stage],
-        target_dataset_name="sic",
-    )
-    processor_stage = ProcessorStage.from_template(
-        data_context=data_context,
-        training_context=training_context,
-        processor=processor,
-        decoder_model=decoder_stage,
-        rollout_strategy=model.rollout_strategy,
-    )
-    return model, input_stage, decoder_stage, processor_stage
-
-
-def _build_pretrained_processor(mask_dir: Path) -> tuple[ModelService, ProcessorStage]:
-    """Build a real full model and a pretrained ProcessorStage to hand over from."""
-    model, _, _, pretrained = _build_stages(mask_dir)
-    # Stand in for checkpoint contents without running an optimisation step
-    with torch.no_grad():
-        for parameter in pretrained.encoders[0].parameters():
-            parameter.add_(0.5)
-        for buffer in pretrained.encoders[0].buffers():
-            buffer.add_(2)
+    space = DataSpace(1, "sic", (16, 16))
+    decoder = {"_target_": "cryocast.models.decoders.NaiveLinearDecoder"}
+    processor = {
+        "_target_": "cryocast.models.processors.DiffusionProcessor",
+        "timesteps": 2,
+        "start_out_channels": 8,
+        "time_embed_dim": 256,
+        "normalization": "none",
+        "dropout_rate": 0.0,
+        "loss": {"_target_": "torch.nn.MSELoss"},
+    }
     service = ModelService.__new__(ModelService)
-    service.model_ = model
-    return service, pretrained
+    service.config_ = OmegaConf.create(
+        {
+            "loss": {"_target_": "torch.nn.MSELoss"},
+            "model": {"decoder": decoder},
+            "reporting": {"metrics": []},
+            "train": {
+                "lr_scheduler": {},
+                "optimizer": {"_target_": "torch.optim.Adam", "lr": 1e-3},
+                "scheduler": {},
+            },
+        }
+    )
+    service.data_module_ = cast(
+        "Any",
+        SimpleNamespace(
+            datasets={"sic": SimpleNamespace(variable_names=["sic"])},
+            hemisphere="north",
+            input_spaces=[space],
+            latitudes={},
+            longitudes={},
+            mask_directory=mask_dir,
+            n_forecast_steps=2,
+            n_history_steps=2,
+            output_space=space,
+            target_variable_indices=[0],
+            target_variables=["sic"],
+        ),
+    )
+    service.model_ = EncodeProcessDecode(
+        **service.data_context.to_kwargs(),
+        **service.training_context.to_kwargs(),
+        encoders=DictConfig({"latent_space": [16, 16], "sic": _CNN_ENCODER}),
+        processor=DictConfig(processor),
+        decoder=DictConfig(decoder),
+        name="multistage",
+    )
+    return service
+
+
+def _build_stages(service: ModelService) -> dict[str, BaseModel]:
+    """Build each stage of multistage training, without training it.
+
+    Returns:
+        The stages, by stage name.
+
+    """
+    stages: dict[str, BaseModel] = {}
+
+    def record(stage: BaseModel, stage_name: str, **_kwargs: object) -> None:
+        stages[stage_name] = stage
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(service, "_fit_stage", record)
+        model = cast("EncodeProcessDecode", service.model)
+        service._train_stage_encoders(model, train_cfg=DictConfig({}))
+        service._train_stage_decoder(model, train_cfg=DictConfig({}))
+        service._train_stage_processor(model, train_cfg=DictConfig({}))
+    return stages
 
 
 class TestModelService:
@@ -813,7 +800,12 @@ class TestModelService:
 
     @pytest.mark.parametrize(
         ("stage", "expected"),
-        [("encoder", False), ("decoder", False), ("processor", True), ("full", True)],
+        [
+            ("encoder-sic", False),
+            ("decoder", False),
+            ("processor", True),
+            ("full", True),
+        ],
     )
     def test_fit_loads_future_inputs_only_for_stages_that_need_them(
         self, tmp_path: Path, stage: str, *, expected: bool
@@ -823,15 +815,10 @@ class TestModelService:
         The encoder and decoder stages share the data module with the processor, but
         never read the `future_<input>` keys, so loading them would waste I/O.
         """
-        model, encoder_stage, decoder_stage, processor_stage = _build_stages(tmp_path)
-        stage_model = {
-            "encoder": encoder_stage,
-            "decoder": decoder_stage,
-            "processor": processor_stage,
-            "full": model,
-        }[stage]
-        service = ModelService.__new__(ModelService)
-        service.model_ = model
+        service = _build_multistage_service(tmp_path)
+        stage_model = (
+            service.model if stage == "full" else _build_stages(service)[stage]
+        )
         data_module = MagicMock()
         service.data_module_ = data_module
         config = DictConfig({"optimizer": "o", "scheduler": "s", "lr_scheduler": "l"})
@@ -995,386 +982,167 @@ class TestModelService:
         """Chain encoders -> decoder -> processor -> finetune with merged configs."""
         service = ModelService.__new__(ModelService)
         service.model_ = MagicMock(spec=EncodeProcessDecode)
-        trained_decoder = MagicMock()
-        processor_model = MagicMock()
         final_trainer = MagicMock()
+        stage_order: list[str] = []
+
+        def train_stage(name: str) -> MagicMock:
+            def record(*_args: object, **_kwargs: object) -> MagicMock | None:
+                stage_order.append(name)
+                return final_trainer if name == "finetune" else None
+
+            return MagicMock(side_effect=record)
 
         with pytest.MonkeyPatch.context() as mp:
             mp.setattr(service, "_merged_config", lambda name: f"merged_{name}")
-            mock_encoders = MagicMock(return_value=[MagicMock(), MagicMock()])
-            mock_decoder = MagicMock(return_value=trained_decoder)
-            mock_processor = MagicMock(return_value=processor_model)
-            mock_finetune = MagicMock(return_value=final_trainer)
-            mp.setattr(service, "train_stage_encoders", mock_encoders)
-            mp.setattr(service, "train_stage_decoder", mock_decoder)
-            mp.setattr(service, "train_stage_processor", mock_processor)
-            mp.setattr(service, "train_stage_finetune", mock_finetune)
+            mocks = {
+                name: train_stage(name)
+                for name in ("encoders", "decoder", "processor", "finetune")
+            }
+            for name, mock in mocks.items():
+                mp.setattr(service, f"_train_stage_{name}", mock)
             result = service.train_multistage(checkpoint_dir=tmp_path)
 
-        mock_encoders.assert_called_once_with(
-            train_cfg="merged_encoders", checkpoint_dir=tmp_path
-        )
-        trained_encoders = mock_encoders.return_value
-        mock_decoder.assert_called_once_with(
-            trained_encoders, train_cfg="merged_decoder", checkpoint_dir=tmp_path
-        )
-        mock_processor.assert_called_once_with(
-            trained_decoder,
-            train_cfg="merged_processor",
-            checkpoint_dir=tmp_path,
-        )
-        mock_finetune.assert_called_once_with(
-            processor_model=processor_model, train_cfg="merged_finetune"
+        assert stage_order == ["encoders", "decoder", "processor", "finetune"]
+        for name in ("encoders", "decoder", "processor"):
+            mocks[name].assert_called_once_with(
+                service.model_, train_cfg=f"merged_{name}", checkpoint_dir=tmp_path
+            )
+        mocks["finetune"].assert_called_once_with(
+            service.model_, train_cfg="merged_finetune"
         )
         assert result is final_trainer
 
-    def test_train_stage_decoder_rejects_non_encode_process_decode_model(self) -> None:
-        service = ModelService.__new__(ModelService)
-        service.model_ = MagicMock()
+    def test_stages_share_modules_with_the_full_model(self, tmp_path: Path) -> None:
+        """Each stage trains modules of the full model, and freezes the others."""
+        service = _build_multistage_service(tmp_path)
+        model = cast("EncodeProcessDecode", service.model)
 
-        with pytest.raises(TypeError, match="EncodeProcessDecode"):
-            service.train_stage_decoder([], train_cfg=DictConfig({}))
+        stages = _build_stages(service)
 
-    def test_train_stage_decoder_trains_new_decoder(self, tmp_path: Path) -> None:
-        service = ModelService.__new__(ModelService)
-        service.model_ = MagicMock(spec=EncodeProcessDecode)
-        service.config_ = DictConfig({"model": {"decoder": {"foo": "bar"}}})
-        service.data_module_ = MagicMock()
-        service.data_module_.target_group_name = "target"
-        service.data_module_.target_variable_indices = [0]
-        service.data_module_.mask_directory = tmp_path
-        encoder_models: list[EncoderStage] = [MagicMock()]
+        assert list(stages) == ["encoder-sic", "decoder", "processor"]
+        encoder_stage = cast("EncoderStage", stages["encoder-sic"])
+        decoder_stage = cast("DecoderStage", stages["decoder"])
+        processor_stage = cast("ProcessorStage", stages["processor"])
+        assert encoder_stage.encoder is model.encoders[0]
+        assert decoder_stage.encoders is model.encoders
+        assert decoder_stage.decoder is model.decoder
+        assert decoder_stage.finaliser is model.finaliser
+        assert processor_stage.encoders is model.encoders
+        assert processor_stage.processor is model.processor
+        assert processor_stage.decoder is model.decoder
+        assert processor_stage.finaliser is model.finaliser
+        assert processor_stage.rollout_strategy == model.rollout_strategy
+        # After the processor stage, only the processor is trainable
+        assert model.encoders.frozen
+        assert model.decoder.frozen
+        assert model.finaliser.frozen
+        assert all(p.requires_grad for p in model.processor.parameters())
 
-        decoder_model = MagicMock()
-
-        trainer = MagicMock()
-        path = tmp_path / "decoder.ckpt"
-        path.write_text("checkpoint")
-        checkpoint_file = CheckpointFile(path)
-
-        with pytest.MonkeyPatch.context() as mp:
-            data_context, training_context = object(), object()
-            mp.setattr(ModelService, "data_context", property(lambda _: data_context))
-            mp.setattr(
-                ModelService, "training_context", property(lambda _: training_context)
-            )
-            mock_from_template = MagicMock(return_value=decoder_model)
-            mp.setattr(DecoderStage, "from_template", mock_from_template)
-            mp.setattr(service, "_fit", MagicMock(return_value=trainer))
-            mp.setattr(
-                service,
-                "_save_stage_checkpoint",
-                MagicMock(return_value=checkpoint_file),
-            )
-            mp.setattr(
-                "cryocast.model_service.model_service.torch.load",
-                lambda *_a, **_k: {"state_dict": "decoder_state"},
-            )
-            result = service.train_stage_decoder(
-                encoder_models, train_cfg=DictConfig({"lr": 1})
-            )
-
-        mock_from_template.assert_called_once_with(
-            data_context=data_context,
-            training_context=training_context,
-            decoder=service.config_["model"]["decoder"],
-            finaliser=None,
-            encoders=encoder_models,
-            target_dataset_name="target",
-        )
-        decoder_model.load_state_dict.assert_called_once_with("decoder_state")
-        assert result is decoder_model
-
-    def test_train_stage_decoder_loads_existing_checkpoint(
-        self, tmp_path: Path
+    @pytest.mark.parametrize("existing_checkpoint", [False, True])
+    def test_fit_stage_loads_weights_into_the_full_model(
+        self, tmp_path: Path, *, existing_checkpoint: bool
     ) -> None:
-        service = ModelService.__new__(ModelService)
-        service.model_ = MagicMock(spec=EncodeProcessDecode)
-        service.config_ = DictConfig(
-            {
-                "model": {"decoder": {"foo": "bar"}},
-                "reporting": {"metrics": [MAE_METRIC_CFG]},
-            }
-        )
-        service.data_module_ = MagicMock()
-        service.data_module_.target_group_name = "target"
-        service.data_module_.target_variable_indices = [0]
-        service.data_module_.mask_directory = tmp_path
-        encoder_models: list[EncoderStage] = [MagicMock()]
+        """Load the best weights after training, or an existing stage checkpoint."""
+        service = _build_multistage_service(tmp_path)
+        model = cast("EncodeProcessDecode", service.model)
+        stage = _build_stages(service)["decoder"]
+        expected = {
+            key: value + 0.5 if value.is_floating_point() else value
+            for key, value in stage.state_dict().items()
+        }
         path = tmp_path / "decoder.epoch=2-step=10.ckpt"
-        torch.save({}, path)
-        checkpoint_file = CheckpointFile(path)
-        loaded_decoder = MagicMock()
+        torch.save({"state_dict": expected}, path)
+        trainer = MagicMock()
+        train_cfg = DictConfig({"lr": 1})
 
         with pytest.MonkeyPatch.context() as mp:
-            mock_load = MagicMock(return_value=loaded_decoder)
-            mp.setattr(DecoderStage, "load_from_checkpoint", mock_load)
-            result = service.train_stage_decoder(
-                encoder_models, train_cfg=DictConfig({}), checkpoint_dir=tmp_path
+            mock_fit = MagicMock(return_value=trainer)
+            mock_save = MagicMock(return_value=CheckpointFile(path))
+            mp.setattr(service, "_fit", mock_fit)
+            mp.setattr(service, "_save_stage_checkpoint", mock_save)
+            service._fit_stage(
+                stage,
+                "decoder",
+                train_cfg=train_cfg,
+                checkpoint_dir=tmp_path if existing_checkpoint else None,
             )
 
-        mock_load.assert_called_once_with(
-            checkpoint_file.path,
-            map_location="cpu",
-            metrics=[MAE_METRIC_CFG],
-            weights_only=True,
-            decoder=service.config_["model"]["decoder"],
-            finaliser=None,
-            encoders=encoder_models,
-            target_dataset_name="target",
-            target_variable_indices=[0],
-            mask_dir=str(tmp_path),
+        if existing_checkpoint:
+            mock_fit.assert_not_called()
+            mock_save.assert_not_called()
+        else:
+            mock_fit.assert_called_once_with(
+                model=stage, config=train_cfg, job_stage="decoder"
+            )
+            mock_save.assert_called_once_with(trainer, "decoder")
+        torch.testing.assert_close(
+            model.decoder.state_dict(),
+            {
+                key.removeprefix("decoder."): value
+                for key, value in expected.items()
+                if key.startswith("decoder.")
+            },
         )
-        assert result is loaded_decoder
 
-    def test_train_stage_encoders_rejects_non_encode_process_decode_model(self) -> None:
-        service = ModelService.__new__(ModelService)
-        service.model_ = MagicMock()
-
-        with pytest.raises(TypeError, match="EncodeProcessDecode"):
-            service.train_stage_encoders(train_cfg=DictConfig({}))
-
-    def test_train_stage_encoders_trains_new_and_skips_via_checkpoint(
+    def test_train_stage_encoders_skips_encoders_without_trainable_parameters(
         self, tmp_path: Path
     ) -> None:
-        """Train a fresh encoder while reusing an existing checkpoint for another."""
-        service = ModelService.__new__(ModelService)
-        encoder_era5 = SimpleNamespace(
-            name="era5",
-            data_space_in=DataSpace(3, "era5", (10, 10)),
-            data_space_out=DataSpace(4, "latent", (5, 5)),
-        )
-        encoder_sic = SimpleNamespace(name="sic")
-        service.model_ = MagicMock(spec=EncodeProcessDecode)
-        service.model_.encoders = [encoder_era5, encoder_sic]
-        service.config_ = DictConfig(
-            {
-                "model": {
-                    "decoder": {"foo": "bar"},
-                    "encoders": {"era5": {"baz": "qux"}},
-                },
-                "reporting": {"metrics": [MAE_METRIC_CFG]},
-            }
-        )
-        service.data_module_ = MagicMock()
-        service.data_module_.datasets = {
-            "era5": SimpleNamespace(variable_names=["t2m"]),
-            "sic": SimpleNamespace(variable_names=["ice_conc"]),
-        }
-        service.data_module_.latitudes = {"input": [0.0]}
-        service.data_module_.longitudes = {"input": [0.0]}
-
-        sic_path = tmp_path / "encoder-sic.epoch=3-step=9.ckpt"
-        sic_path.write_text("checkpoint")
-        sic_checkpoint_file = CheckpointFile(sic_path)
-
-        trained_encoder_model = MagicMock()
-        trained_encoder_model.parameters.return_value = [
-            torch.nn.Parameter(torch.ones(1))
+        """Stages without trainable parameters are not fitted."""
+        service = _build_multistage_service(tmp_path)
+        encoder_model = MagicMock()
+        encoder_model.parameters.return_value = [
+            torch.nn.Parameter(torch.ones(1), requires_grad=False)
         ]
-        loaded_sic_model = MagicMock()
-        trainer = MagicMock()
-        era5_path = tmp_path / "encoder-era5.ckpt"
-        era5_path.write_text("checkpoint")
-        era5_checkpoint_file = CheckpointFile(era5_path)
 
         with pytest.MonkeyPatch.context() as mp:
-            data_context, training_context = object(), object()
-            mp.setattr(ModelService, "data_context", property(lambda _: data_context))
             mp.setattr(
-                ModelService, "training_context", property(lambda _: training_context)
+                "cryocast.model_service.model_service.EncoderStage",
+                MagicMock(return_value=encoder_model),
             )
-            mock_from_template = MagicMock(return_value=trained_encoder_model)
-            mock_load_from_checkpoint = MagicMock(return_value=loaded_sic_model)
-            mp.setattr(EncoderStage, "from_template", mock_from_template)
-            mp.setattr(EncoderStage, "load_from_checkpoint", mock_load_from_checkpoint)
-            mp.setattr(service, "_fit", MagicMock(return_value=trainer))
-            mp.setattr(
-                service,
-                "_save_stage_checkpoint",
-                MagicMock(return_value=era5_checkpoint_file),
-            )
-            mp.setattr(
-                "cryocast.model_service.model_service.torch.load",
-                lambda *_a, **_k: {"state_dict": "era5_state"},
-            )
-            result = service.train_stage_encoders(
-                train_cfg=DictConfig({"foo": "bar"}), checkpoint_dir=tmp_path
+            mock_fit_stage = MagicMock()
+            mp.setattr(service, "_fit_stage", mock_fit_stage)
+            service._train_stage_encoders(
+                cast("EncodeProcessDecode", service.model), train_cfg=DictConfig({})
             )
 
-        assert result == [trained_encoder_model, loaded_sic_model]
-        mock_from_template.assert_called_once_with(
-            data_context=data_context,
-            training_context=training_context,
-            channel_names=["t2m"],
-            data_space_in=encoder_era5.data_space_in,
-            decoder=service.config_["model"]["decoder"],
-            encoder=service.config_["model"]["encoders"]["era5"],
-            latent_space=(5, 5),
-        )
-        trained_encoder_model.load_state_dict.assert_called_once_with("era5_state")
+        mock_fit_stage.assert_not_called()
 
-        assert mock_load_from_checkpoint.call_args.args == (sic_checkpoint_file.path,)
-        load_kwargs = mock_load_from_checkpoint.call_args.kwargs
-        assert load_kwargs["map_location"] == "cpu"
-        assert load_kwargs["metrics"] == [MAE_METRIC_CFG]
-        assert load_kwargs["weights_only"] is True
-        assert load_kwargs["latitudes_fn"]() == service.data_module_.latitudes
-        assert load_kwargs["longitudes_fn"]() == service.data_module_.longitudes
-
-    def test_train_stage_encoders_skips_fit_without_trainable_parameters(self) -> None:
-        """Parameter-free encoders are returned untrained rather than fitted."""
-        service = ModelService.__new__(ModelService)
-        encoder_era5 = SimpleNamespace(
-            name="era5",
-            data_space_in=DataSpace(3, "era5", (10, 10)),
-            data_space_out=DataSpace(4, "latent", (5, 5)),
-        )
-        encoder_sic = SimpleNamespace(
-            name="sic", data_space_in=DataSpace(1, "sic", (10, 10))
-        )
-        service.model_ = MagicMock(spec=EncodeProcessDecode)
-        service.model_.encoders = [encoder_era5, encoder_sic]
-        service.config_ = DictConfig(
-            {
-                "model": {
-                    "decoder": {"foo": "bar"},
-                    "encoders": {"era5": {}, "sic": {}},
-                },
-            }
-        )
-        service.data_module_ = MagicMock()
-        service.data_module_.datasets = {
-            "era5": SimpleNamespace(variable_names=["t2m"]),
-            "sic": SimpleNamespace(variable_names=["ice_conc"]),
-        }
-        frozen = torch.nn.Parameter(torch.ones(1), requires_grad=False)
-        encoder_models = [MagicMock(), MagicMock()]
-        for encoder_model in encoder_models:
-            encoder_model.parameters.return_value = [frozen]
-
-        with pytest.MonkeyPatch.context() as mp:
-            data_context, training_context = object(), object()
-            mp.setattr(ModelService, "data_context", property(lambda _: data_context))
-            mp.setattr(
-                ModelService, "training_context", property(lambda _: training_context)
-            )
-            mp.setattr(
-                EncoderStage, "from_template", MagicMock(side_effect=encoder_models)
-            )
-            mock_fit = MagicMock()
-            mp.setattr(service, "_fit", mock_fit)
-            result = service.train_stage_encoders(train_cfg=DictConfig({}))
-
-        assert result == encoder_models
-        mock_fit.assert_not_called()
-
-    def test_train_stage_finetune_loads_pretrained_weights_and_fits(self) -> None:
-        service = ModelService.__new__(ModelService)
-        encoder = MagicMock()
-        encoder.name = "era5"
-        service.model_ = MagicMock(spec=EncodeProcessDecode)
-        service.model_.encoders = [encoder]
-        service.model_.processor = MagicMock()
-        service.model_.decoder = MagicMock()
-        service.model_.finaliser = MagicMock()
-
-        pretrained_encoder = MagicMock()
-        pretrained_encoder.name = "era5"
-        pretrained_encoder.state_dict.return_value = "encoder_state"
-        processor_model = MagicMock()
-        processor_model.encoders = [pretrained_encoder]
-        processor_model.processor.state_dict.return_value = "processor_state"
-        processor_model.decoder.state_dict.return_value = "decoder_state"
-        processor_model.finaliser.state_dict.return_value = "output_finaliser_state"
-
+    def test_train_stage_finetune_unfreezes_the_model_and_fits(
+        self, tmp_path: Path
+    ) -> None:
+        """Finetune trains every module that the training objective can train."""
+        service = _build_multistage_service(tmp_path)
+        model = cast("EncodeProcessDecode", service.model)
+        _build_stages(service)
         trainer = MagicMock()
+        train_cfg = DictConfig({"lr": 1})
 
         with pytest.MonkeyPatch.context() as mp:
             mock_fit = MagicMock(return_value=trainer)
             mock_save = MagicMock()
             mp.setattr(service, "_fit", mock_fit)
             mp.setattr(service, "_save_stage_checkpoint", mock_save)
-            result = service.train_stage_finetune(
-                train_cfg=DictConfig({"lr": 1}),
-                processor_model=cast("ProcessorStage", processor_model),
-            )
+            result = service._train_stage_finetune(model, train_cfg=train_cfg)
 
-        encoder.load_state_dict.assert_called_once_with("encoder_state")
-        service.model_.processor.load_state_dict.assert_called_once_with(
-            "processor_state"
-        )
-        service.model_.decoder.load_state_dict.assert_called_once_with("decoder_state")
-        service.model_.finaliser.load_state_dict.assert_called_once_with(
-            "output_finaliser_state"
-        )
-        mock_fit.assert_called_once_with(
-            config=DictConfig({"lr": 1}), job_stage="finetune"
-        )
+        mock_fit.assert_called_once_with(config=train_cfg, job_stage="finetune")
         mock_save.assert_called_once_with(trainer, "finetune")
         assert result is trainer
-
-    def test_train_stage_finetune_transfers_pretrained_state(
-        self, tmp_path: Path
-    ) -> None:
-        """Copy parameters and buffers without swapping in the frozen pretrained module."""
-        service, pretrained = _build_pretrained_processor(tmp_path)
-        model = cast("EncodeProcessDecode", service.model)
-        encoder = model.encoders[0]
-        buffer_names = dict(pretrained.encoders[0].named_buffers())
-        assert any(name.endswith("running_mean") for name in buffer_names)
-        assert any(name.endswith("running_var") for name in buffer_names)
-        assert any(name.endswith("num_batches_tracked") for name in buffer_names)
-        requires_grad = [p.requires_grad for p in encoder.parameters()]
-        training_mode = encoder.training
-        trainer = MagicMock(spec=Trainer)
-
-        def check_handover(*, config: DictConfig, job_stage: str) -> Trainer:
-            del config, job_stage
-            for actual, expected in zip(
-                (*model.encoders, model.processor, model.decoder),
-                (*pretrained.encoders, pretrained.processor, pretrained.decoder),
-                strict=True,
-            ):
-                torch.testing.assert_close(
-                    actual.state_dict(), expected.state_dict(), rtol=0, atol=0
-                )
-            assert model.encoders[0] is encoder
-            assert [p.requires_grad for p in encoder.parameters()] == requires_grad
-            assert encoder.training == training_mode
-            for actual_tensor, expected_tensor in zip(
-                (*encoder.parameters(), *encoder.buffers()),
-                (
-                    *pretrained.encoders[0].parameters(),
-                    *pretrained.encoders[0].buffers(),
-                ),
-                strict=True,
-            ):
-                assert actual_tensor.data_ptr() != expected_tensor.data_ptr()
-            return trainer
-
-        with pytest.MonkeyPatch.context() as mp:
-            mock_fit = MagicMock(side_effect=check_handover)
-            mock_save = MagicMock()
-            mp.setattr(service, "_fit", mock_fit)
-            mp.setattr(service, "_save_stage_checkpoint", mock_save)
-            result = service.train_stage_finetune(
-                train_cfg=DictConfig({}), processor_model=pretrained
-            )
-
-        mock_fit.assert_called_once_with(config=DictConfig({}), job_stage="finetune")
-        mock_save.assert_called_once_with(trainer, "finetune")
-        assert result is trainer
+        assert not model.encoders.frozen
+        assert all(p.requires_grad for p in model.encoders.parameters())
+        assert all(encoder.training for encoder in model.encoders)
+        # The auxiliary losses are off by default, so the latent objective cannot
+        # train the decoder and the finaliser
+        assert model.decoder.frozen
+        assert model.finaliser.frozen
 
     @pytest.mark.parametrize("seed", [0, 99, 123], ids=lambda s: f"seed-{s}")
     def test_train_stage_finetune_preserves_latent_loss(
         self, tmp_path: Path, seed: int
     ) -> None:
         """The same diffusion randomness must give the same loss across the handover."""
-        service, pretrained = _build_pretrained_processor(tmp_path)
+        service = _build_multistage_service(tmp_path)
         model = cast("EncodeProcessDecode", service.model)
-        model.eval()
-        pretrained.eval()
+        processor_stage = cast("ProcessorStage", _build_stages(service)["processor"])
         future_sic = torch.rand(2, 2, 1, 16, 16)
         batch = {
             "sic": torch.rand(2, 2, 1, 16, 16),
@@ -1383,6 +1151,7 @@ class TestModelService:
         }
 
         def loss(module: EncodeProcessDecode) -> torch.Tensor:
+            module.eval()
             with (
                 pytest.MonkeyPatch.context() as mp,
                 torch.random.fork_rng(devices=[]),
@@ -1392,106 +1161,17 @@ class TestModelService:
                 torch.manual_seed(seed)
                 return module.training_step(batch, 0).loss
 
-        expected = loss(pretrained)
+        expected = loss(processor_stage)
         with pytest.MonkeyPatch.context() as mp:
             mp.setattr(service, "_fit", MagicMock())
             mp.setattr(service, "_save_stage_checkpoint", MagicMock())
-            service.train_stage_finetune(
-                train_cfg=DictConfig({}), processor_model=pretrained
-            )
+            service._train_stage_finetune(model, train_cfg=DictConfig({}))
 
         # The auxiliary losses are off by default, so both losses are the latent loss
         finetune_loss = loss(model)
 
         assert torch.isfinite(expected)
         torch.testing.assert_close(finetune_loss, expected, rtol=0, atol=0)
-
-    def test_train_stage_processor_trains_new_processor(self, tmp_path: Path) -> None:
-        service = ModelService.__new__(ModelService)
-        service.config_ = DictConfig({"model": {"processor": {"foo": "bar"}}})
-        service.data_module_ = MagicMock()
-        service.data_module_.mask_directory = tmp_path
-        rollout_strategy = RolloutStrategy(
-            space=RolloutSpace.PHYSICAL, anchor=SkipAnchorType.PREVIOUS
-        )
-        service.model_ = MagicMock(rollout_strategy=rollout_strategy)
-        decoder_model = MagicMock()
-        processor_model = MagicMock()
-        processor_model.processor.data_space.chw = (4, 8, 8)
-        trainer = MagicMock()
-        path = tmp_path / "processor.ckpt"
-        path.write_text("checkpoint")
-        checkpoint_file = CheckpointFile(path)
-
-        with pytest.MonkeyPatch.context() as mp:
-            data_context, training_context = object(), object()
-            mp.setattr(ModelService, "data_context", property(lambda _: data_context))
-            mp.setattr(
-                ModelService, "training_context", property(lambda _: training_context)
-            )
-            mock_from_template = MagicMock(return_value=processor_model)
-            mp.setattr(ProcessorStage, "from_template", mock_from_template)
-            mp.setattr(service, "_fit", MagicMock(return_value=trainer))
-            mp.setattr(
-                service,
-                "_save_stage_checkpoint",
-                MagicMock(return_value=checkpoint_file),
-            )
-            mp.setattr(
-                "cryocast.model_service.model_service.torch.load",
-                lambda *_a, **_k: {"state_dict": "processor_state"},
-            )
-            result = service.train_stage_processor(
-                decoder_model, train_cfg=DictConfig({"lr": 1})
-            )
-
-        mock_from_template.assert_called_once_with(
-            data_context=data_context,
-            training_context=training_context,
-            processor=service.config_["model"]["processor"],
-            decoder_model=decoder_model,
-            rollout_strategy=service.model_.rollout_strategy,
-        )
-        processor_model.load_state_dict.assert_called_once_with("processor_state")
-        assert result is processor_model
-
-    def test_train_stage_processor_loads_existing_checkpoint(
-        self, tmp_path: Path
-    ) -> None:
-        service = ModelService.__new__(ModelService)
-        service.config_ = DictConfig(
-            {
-                "model": {"processor": {"foo": "bar"}},
-                "reporting": {"metrics": [MAE_METRIC_CFG]},
-            }
-        )
-        service.data_module_ = MagicMock()
-        service.data_module_.mask_directory = tmp_path
-        decoder_model = MagicMock()
-        path = tmp_path / "processor.epoch=1-step=5.ckpt"
-        torch.save({}, path)
-        checkpoint_file = CheckpointFile(path)
-        loaded_processor = MagicMock()
-
-        with pytest.MonkeyPatch.context() as mp:
-            mock_load = MagicMock(return_value=loaded_processor)
-            mp.setattr(ProcessorStage, "load_from_checkpoint", mock_load)
-            result = service.train_stage_processor(
-                decoder_model,
-                train_cfg=DictConfig({}),
-                checkpoint_dir=tmp_path,
-            )
-
-        mock_load.assert_called_once_with(
-            checkpoint_file.path,
-            map_location="cpu",
-            metrics=[MAE_METRIC_CFG],
-            weights_only=True,
-            processor=service.config_["model"]["processor"],
-            decoder_model=decoder_model,
-            mask_dir=str(tmp_path),
-        )
-        assert result is loaded_processor
 
 
 def _describe_data(**overrides: object) -> SimpleNamespace:

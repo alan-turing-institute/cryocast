@@ -85,11 +85,7 @@ class LatentObjective(TrainingObjective):
             )
             raise ValueError(msg)
 
-        # Only the auxiliary losses use the decoder and the finaliser. If they are all
-        # off, freeze both.
-        if not any(self.loss_weights.values()):
-            model.decoder.freeze()
-            model.finaliser.freeze()
+        self.freeze_untrainable(model)
 
         # Without the reconstruction loss, nothing keeps the latent space and the
         # decoder compatible while they train.
@@ -103,6 +99,16 @@ class LatentObjective(TrainingObjective):
                 "decoder are trainable. Without the reconstruction loss, the latent "
                 "space can drift away from what the decoder expects."
             )
+
+    @override
+    def freeze_untrainable(self, model: "EncodeProcessDecode") -> None:
+        """Freeze the decoder and the finaliser if all auxiliary losses are off.
+
+        Only the auxiliary losses use the decoder and the finaliser.
+        """
+        if not any(self.loss_weights.values()):
+            model.decoder.freeze()
+            model.finaliser.freeze()
 
     @override
     def training_step(

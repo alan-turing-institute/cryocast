@@ -1,7 +1,6 @@
 import dataclasses
 import logging
 from pathlib import Path
-from typing import Any
 
 import lightning
 import numpy as np
@@ -10,6 +9,7 @@ import torch
 from omegaconf import DictConfig, OmegaConf
 
 from cryocast.model_service.checkpoints import CheckpointFile, LegacyCheckpointFile
+from cryocast.models.encoders import CNNEncoder, EncoderCollection
 from cryocast.models.multistage import EncoderStage
 from cryocast.types import DataContext, DataSpace, TrainingContext
 
@@ -51,40 +51,51 @@ class TestEncoderStage:
     def test_checkpoint_loads_with_weights_only(
         self,
         encoder_stage: EncoderStage,
-        cfg_metrics: list[dict[str, Any]],
+        data_context: DataContext,
+        training_context: TrainingContext,
+        cfg_decoder: DictConfig,
         tmp_path: Path,
     ) -> None:
-        """The input data space is saved as a plain dict and restored on loading."""
-        checkpoint_file = tmp_path / "encoder.ckpt"
+        """The hyperparameters hold plain types, and the weights load into a new stage."""
+        path = tmp_path / "encoder-test-input.epoch=1-step=1.ckpt"
         torch.save(
             {
                 "hyper_parameters": dict(encoder_stage.hparams),
                 "pytorch-lightning_version": lightning.__version__,
                 "state_dict": encoder_stage.state_dict(),
             },
-            checkpoint_file,
+            path,
         )
 
-        loaded = EncoderStage.load_from_checkpoint(
-            checkpoint_file, metrics=cfg_metrics, weights_only=True
+        ckpt_state = CheckpointFile(path).load_dict()
+        new_stage = EncoderStage(
+            **data_context.to_kwargs(),
+            **training_context.to_kwargs(),
+            decoder=cfg_decoder,
+            encoder=encoder_stage.encoder,
+            name="test_input_encoder",
         )
+        new_stage.load_state_dict(ckpt_state["state_dict"])
 
-        assert isinstance(encoder_stage.hparams["data_space_in"], dict)
-        assert loaded.encoder.data_space_in == encoder_stage.encoder.data_space_in
+        # The encoder is a module of the full model, so it is not a hyperparameter
+        assert "encoder" not in ckpt_state["hyper_parameters"]
 
     def test_upgraded_legacy_checkpoint_loads(
         self,
         encoder_stage: EncoderStage,
-        cfg_metrics: list[dict[str, Any]],
         tmp_path: Path,
     ) -> None:
-        """Finaliser options in the decoder of an encoder stage are removed."""
+        """Finaliser options in the decoder of a legacy encoder stage are removed."""
         hyper_parameters = dict(encoder_stage.hparams)
         hyper_parameters["decoder"] = {
             **hyper_parameters["decoder"],
             "mask_type": "active",
             "restrict_range": "sigmoid",
             "skip_connection": {"method": "additive"},
+        }
+        # Legacy encoder stages saved the config of their encoder
+        hyper_parameters["encoder"] = {
+            "_target_": "cryocast.models.encoders.NaiveLinearEncoder"
         }
         path = tmp_path / "checkpoints" / "encoder-test-input.epoch=1-step=1.ckpt"
         path.parent.mkdir()
@@ -97,24 +108,25 @@ class TestEncoderStage:
             path,
         )
 
-        checkpoint_file = LegacyCheckpointFile(CheckpointFile(path)).upgrade()
-        checkpoint_file.load_dict()
-        loaded = EncoderStage.load_from_checkpoint(
-            checkpoint_file.path, metrics=cfg_metrics, weights_only=True
-        )
+        ckpt_state = LegacyCheckpointFile(CheckpointFile(path)).upgrade().load_dict()
+        encoder_stage.load_state_dict(ckpt_state["state_dict"])
 
-        assert "finaliser" not in loaded.hparams
-        assert loaded.hparams["decoder"] == encoder_stage.hparams["decoder"]
+        assert "finaliser" not in ckpt_state["hyper_parameters"]
+        assert (
+            ckpt_state["hyper_parameters"]["decoder"]
+            == encoder_stage.hparams["decoder"]
+        )
 
     def test_dataset_name_returns_input_space_name(
         self, encoder_stage: EncoderStage
     ) -> None:
         assert encoder_stage.dataset_name == "test-input"
 
-    def test_from_template_reconstructs_one_input_of_the_full_model(
+    def test_reconstructs_the_input_of_its_encoder(
         self,
         data_context: DataContext,
         training_context: TrainingContext,
+        encoders: EncoderCollection,
         cfg_decoder: DictConfig,
         cfg_encoders: DictConfig,
         cfg_input_space: DictConfig,
@@ -122,14 +134,12 @@ class TestEncoderStage:
     ) -> None:
         # The target land mask is on another grid, so the stage must not load it
         np.save(tmp_path / "land_mask.npy", np.ones((8, 8)))
-        encoder_stage = EncoderStage.from_template(
-            data_context=dataclasses.replace(data_context, mask_dir=str(tmp_path)),
-            training_context=training_context,
-            channel_names=["channel-0", "channel-1", "channel-2", "channel-3"],
-            data_space_in=DataSpace.from_dict(cfg_input_space),
+        encoder_stage = EncoderStage(
+            **dataclasses.replace(data_context, mask_dir=str(tmp_path)).to_kwargs(),
+            **training_context.to_kwargs(),
             decoder=cfg_decoder,
-            encoder=cfg_encoders["test-input"],
-            latent_space=cfg_encoders["latent_space"],
+            encoder=encoders[0],
+            name="test_input_encoder",
         )
 
         assert encoder_stage.hemisphere == data_context.hemisphere
@@ -138,11 +148,36 @@ class TestEncoderStage:
         assert encoder_stage.encoder.data_space_out.shape == tuple(
             cfg_encoders["latent_space"]
         )
-        assert encoder_stage.name == "test_input_encoder"
         # The encoder stage reconstructs its own input, not the forecast target
         assert [s.to_dict() for s in encoder_stage.input_spaces] == [cfg_input_space]
         assert encoder_stage.output_space.to_dict() == cfg_input_space
         assert encoder_stage.target_variable_indices == []
+
+    def test_trains_the_encoder_it_is_given(
+        self,
+        data_context: DataContext,
+        training_context: TrainingContext,
+        cfg_decoder: DictConfig,
+        cfg_input_space: DictConfig,
+    ) -> None:
+        # A CNNEncoder has weights, so that freezing is visible
+        encoder = CNNEncoder(
+            data_space_in=DataSpace.from_dict(cfg_input_space),
+            latent_space=(8, 8),
+            n_layers=1,
+        ).freeze()
+
+        encoder_stage = EncoderStage(
+            **data_context.to_kwargs(),
+            **training_context.to_kwargs(),
+            decoder=cfg_decoder,
+            encoder=encoder,
+            name="test_input_encoder",
+        )
+
+        assert encoder_stage.encoder is encoder
+        assert not encoder.frozen
+        assert all(p.requires_grad for p in encoder.parameters())
 
     # Parametrizing `cfg_loss` overrides the shared fixture of that name, which the
     # `encoder_stage` fixture consumes even though this test does not request it. The

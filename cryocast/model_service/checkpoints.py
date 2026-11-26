@@ -10,7 +10,7 @@ from collections.abc import Callable, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any, ClassVar, TypeVar, cast
+from typing import Any, ClassVar, cast
 
 import torch
 from omegaconf import DictConfig, OmegaConf
@@ -24,11 +24,6 @@ from cryocast.exceptions import (
 from cryocast.models.encoders import EncoderCollection
 from cryocast.types import DataSpace
 from cryocast.utils import to_plain_types
-
-if TYPE_CHECKING:
-    from cryocast.models import BaseModel
-
-_ModelT = TypeVar("_ModelT", bound="BaseModel")
 
 log = logging.getLogger(__name__)
 
@@ -261,25 +256,6 @@ class CheckpointFile:
             raise OutdatedCheckpointError(msg)
         return ckpt_state
 
-    def load_model(self, model_cls: type[_ModelT], **kwargs: Any) -> _ModelT:
-        """Load a model from the checkpoint, refusing one that must be upgraded first.
-
-        Args:
-            model_cls: The class of the model that the checkpoint holds.
-            **kwargs: Passed to `load_from_checkpoint`.
-
-        Raises:
-            OutdatedCheckpointError: If the checkpoint must be upgraded first.
-
-        """
-        self.load_dict()
-        return model_cls.load_from_checkpoint(
-            self.path,
-            map_location="cpu",  # Lightning will move this to the correct device
-            weights_only=True,
-            **kwargs,
-        )
-
     def merge_config(self, config: DictConfig) -> DictConfig:
         """Combine the current config with the config that the checkpoint was trained with.
 
@@ -480,7 +456,8 @@ class LegacyCheckpointFile:
         options = _legacy_finaliser_options(
             hyper_parameters.get("decoder") or {}, remove=True
         )
-        # Only an EncoderStage saves an 'encoder' hyperparameter
+        # Of the checkpoints that need this upgrade, only EncoderStage checkpoints save
+        # an 'encoder' hyperparameter
         if options and "encoder" not in hyper_parameters:
             hyper_parameters["finaliser"] = options
         return bool(keys or options)

@@ -1,121 +1,24 @@
+from collections.abc import Callable, Mapping
 from typing import Any
 
+import hydra
 import pytest
 from omegaconf import DictConfig
 
-from cryocast.models.multistage import DecoderStage, EncoderStage
-from cryocast.types import DataContext, DataSpace, TrainingContext
-
-
-@pytest.fixture
-def encoder_stage(
-    *,
-    cfg_encoders: DictConfig,
-    cfg_input_space: DictConfig,
-    cfg_optimizer: DictConfig,
-    cfg_scheduler: DictConfig,
-    cfg_lr_scheduler: DictConfig,
-    cfg_loss: DictConfig,
-    cfg_metrics: list[dict[str, Any]],
-    cfg_decoder: DictConfig,
-) -> EncoderStage:
-    """An EncoderStage for the test-input dataset, with two history steps.
-
-    DecoderStage requires at least two history steps and copies them from its encoders.
-    """
-    return EncoderStage(
-        channel_names=["channel-0", "channel-1", "channel-2", "channel-3"],
-        data_space_in=DataSpace.from_dict(cfg_input_space),
-        encoder=cfg_encoders["test-input"],
-        decoder=cfg_decoder,
-        latent_space=cfg_encoders["latent_space"],
-        hemisphere="north",
-        input_spaces=[cfg_input_space],
-        n_forecast_steps=1,
-        n_history_steps=2,
-        name="test-input_encoder",
-        optimizer=cfg_optimizer,
-        output_space=cfg_input_space,
-        scheduler=cfg_scheduler,
-        lr_scheduler=cfg_lr_scheduler,
-        loss=cfg_loss,
-        metrics=cfg_metrics,
-    )
-
-
-@pytest.fixture
-def second_encoder_stage(
-    *,
-    cfg_encoders: DictConfig,
-    cfg_optimizer: DictConfig,
-    cfg_scheduler: DictConfig,
-    cfg_lr_scheduler: DictConfig,
-    cfg_loss: DictConfig,
-    cfg_metrics: list[dict[str, Any]],
-    cfg_decoder: DictConfig,
-) -> EncoderStage:
-    """An EncoderStage for a second-input dataset with a different channel count."""
-    cfg_second_input_space = DictConfig(
-        {"channels": 2, "name": "second-input", "shape": (16, 16)}
-    )
-    return EncoderStage(
-        channel_names=["channel-0", "channel-1"],
-        data_space_in=DataSpace.from_dict(cfg_second_input_space),
-        encoder=cfg_encoders["test-input"],
-        decoder=cfg_decoder,
-        latent_space=cfg_encoders["latent_space"],
-        hemisphere="north",
-        input_spaces=[cfg_second_input_space],
-        n_forecast_steps=1,
-        n_history_steps=2,
-        name="second-input_encoder",
-        optimizer=cfg_optimizer,
-        output_space=cfg_second_input_space,
-        scheduler=cfg_scheduler,
-        lr_scheduler=cfg_lr_scheduler,
-        loss=cfg_loss,
-        metrics=cfg_metrics,
-    )
-
-
-@pytest.fixture
-def decoder_stage(
-    encoder_stage: EncoderStage,
-    *,
-    cfg_decoder: DictConfig,
-    cfg_input_space: DictConfig,
-    cfg_output_space: DictConfig,
-    cfg_optimizer: DictConfig,
-    cfg_scheduler: DictConfig,
-    cfg_lr_scheduler: DictConfig,
-    cfg_loss: DictConfig,
-    cfg_metrics: list[dict[str, Any]],
-) -> DecoderStage:
-    """A DecoderStage wrapping `encoder_stage`. Requires two history steps."""
-    return DecoderStage(
-        decoder=cfg_decoder,
-        encoders=[encoder_stage],
-        target_dataset_name="target",
-        target_variable_indices=[0],
-        hemisphere="north",
-        input_spaces=[cfg_input_space],
-        n_forecast_steps=1,
-        n_history_steps=2,
-        name="test-target_decoder",
-        optimizer=cfg_optimizer,
-        output_space=cfg_output_space,
-        scheduler=cfg_scheduler,
-        lr_scheduler=cfg_lr_scheduler,
-        loss=cfg_loss,
-        metrics=cfg_metrics,
-    )
+from cryocast.models.encoders import BaseEncoder, EncoderCollection
+from cryocast.models.finalisers import Finaliser
+from cryocast.models.multistage import DecoderStage, EncoderStage, ProcessorStage
+from cryocast.types import DataContext, DataSpace, RolloutStrategy, TrainingContext
 
 
 @pytest.fixture
 def data_context(
     cfg_input_space: DictConfig, cfg_output_space: DictConfig
 ) -> DataContext:
-    """The context of a full model that matches `encoder_stage`."""
+    """The context of a full model with two history steps.
+
+    DecoderStage requires at least two history steps.
+    """
     return DataContext(
         hemisphere="north",
         input_spaces=[DataSpace.from_dict(cfg_input_space)],
@@ -143,3 +46,113 @@ def training_context(
         optimizer=cfg_optimizer,
         scheduler=cfg_scheduler,
     )
+
+
+@pytest.fixture
+def make_encoder(cfg_encoders: DictConfig) -> Callable[[DataSpace], BaseEncoder]:
+    """Build an encoder for an input space."""
+
+    def make(space: DataSpace) -> BaseEncoder:
+        return hydra.utils.instantiate(
+            cfg_encoders["test-input"],
+            data_space_in=space,
+            latent_space=cfg_encoders["latent_space"],
+        )
+
+    return make
+
+
+@pytest.fixture
+def encoders(
+    make_encoder: Callable[[DataSpace], BaseEncoder], data_context: DataContext
+) -> EncoderCollection:
+    """The encoders of a full model, one for each input space."""
+    return EncoderCollection([make_encoder(s) for s in data_context.input_spaces])
+
+
+@pytest.fixture
+def encoder_stage(
+    encoders: EncoderCollection,
+    data_context: DataContext,
+    training_context: TrainingContext,
+    cfg_decoder: DictConfig,
+) -> EncoderStage:
+    """An EncoderStage that trains the encoder of the test-input dataset."""
+    return EncoderStage(
+        **data_context.to_kwargs(),
+        **training_context.to_kwargs(),
+        decoder=cfg_decoder,
+        encoder=encoders[0],
+        name="test_input_encoder",
+    )
+
+
+@pytest.fixture
+def make_decoder_stage(
+    data_context: DataContext,
+    training_context: TrainingContext,
+    cfg_decoder: DictConfig,
+) -> Callable[..., DecoderStage]:
+    """Build a DecoderStage with a new decoder and finaliser on the given encoders."""
+
+    def make(
+        encoders: EncoderCollection,
+        *,
+        context: DataContext = data_context,
+        decoder: DictConfig = cfg_decoder,
+        finaliser: Mapping[str, Any] | None = None,
+    ) -> DecoderStage:
+        return DecoderStage(
+            **context.to_kwargs(),
+            **training_context.to_kwargs(),
+            decoder=hydra.utils.instantiate(
+                decoder,
+                data_space_in=encoders.latent_space,
+                data_space_out=context.output_space,
+            ),
+            encoders=encoders,
+            finaliser=Finaliser(data_space=context.output_space, **(finaliser or {})),
+            name="target_decoder",
+        )
+
+    return make
+
+
+@pytest.fixture
+def decoder_stage(
+    make_decoder_stage: Callable[..., DecoderStage], encoders: EncoderCollection
+) -> DecoderStage:
+    """A DecoderStage on the encoders of the test-input dataset."""
+    return make_decoder_stage(encoders)
+
+
+@pytest.fixture
+def make_processor_stage(
+    data_context: DataContext,
+    training_context: TrainingContext,
+    cfg_processor: DictConfig,
+) -> Callable[..., ProcessorStage]:
+    """Build a ProcessorStage on the encoders, decoder and finaliser of a DecoderStage."""
+
+    def make(
+        decoder_stage: DecoderStage,
+        *,
+        context: DataContext = data_context,
+        processor: DictConfig = cfg_processor,
+        rollout_strategy: RolloutStrategy | None = None,
+    ) -> ProcessorStage:
+        strategy = rollout_strategy or RolloutStrategy.from_options()
+        return ProcessorStage(
+            **context.to_kwargs(),
+            **training_context.to_kwargs(),
+            decoder=decoder_stage.decoder,
+            encoders=decoder_stage.encoders,
+            finaliser=decoder_stage.finaliser,
+            name="processor_2_to_1",
+            processor=processor,
+            relaxation_tau=strategy.relaxation_tau,
+            rollout_space=strategy.space,
+            skip_anchor=strategy.anchor,
+        )
+
+    return make
