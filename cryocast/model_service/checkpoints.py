@@ -21,6 +21,7 @@ from cryocast.exceptions import (
     OutdatedCheckpointError,
     UntrustedCheckpointError,
 )
+from cryocast.models.encoders import EncoderCollection
 from cryocast.types import DataSpace
 from cryocast.utils import to_plain_types
 
@@ -60,6 +61,26 @@ def _legacy_finaliser_options(
 def _legacy_skip_connection_keys(state_dict: Mapping[str, Any]) -> list[str]:
     """Return the skip connection weights that are saved in the decoder."""
     return [key for key in state_dict if key.startswith(_LEGACY_SKIP_CONNECTION_PREFIX)]
+
+
+def _legacy_encoder_keys(ckpt_state: Mapping[str, Any]) -> dict[str, str]:
+    """Map each encoder weight that is saved outside 'encoders' to its current key.
+
+    The full model saved encoder weights at 'encoder_<name>.*' and the decoder stage
+    saved them at '<dataset name>.*'. Both now save them at 'encoders.encoder_<name>.*'.
+    """
+    input_spaces = ckpt_state.get("hyper_parameters", {}).get("input_spaces") or []
+    current = {}
+    for space in input_spaces:
+        if isinstance(space, Mapping) and "name" in space:
+            module_name = EncoderCollection.module_name(space["name"])
+            current[module_name] = current[space["name"]] = module_name
+    moved = {}
+    for key in ckpt_state.get("state_dict", {}):
+        head, _, tail = key.partition(".")
+        if head in current:
+            moved[key] = f"encoders.{current[head]}.{tail}"
+    return moved
 
 
 @dataclass(frozen=True)
@@ -202,8 +223,8 @@ class CheckpointFile:
 
         Raises:
             OutdatedCheckpointError: If the checkpoint contains objects other than plain
-                Python types and tensors, or keeps finaliser weights or options in the
-                decoder.
+                Python types and tensors, keeps finaliser weights or options in the
+                decoder, or keeps encoder weights outside 'encoders'.
 
         """
         try:
@@ -229,6 +250,13 @@ class CheckpointFile:
                 f"Checkpoint {self.path} keeps finaliser weights or options in the "
                 "decoder, because an older version of this code saved it. Upgrade it "
                 f"with 'cryocast checkpoint upgrade {self.path}'."
+            )
+            raise OutdatedCheckpointError(msg)
+        if _legacy_encoder_keys(ckpt_state):
+            msg = (
+                f"Checkpoint {self.path} keeps encoder weights outside 'encoders', "
+                "because an older version of this code saved it. Upgrade it with "
+                f"'cryocast checkpoint upgrade {self.path}'."
             )
             raise OutdatedCheckpointError(msg)
         return ckpt_state
@@ -457,6 +485,22 @@ class LegacyCheckpointFile:
             hyper_parameters["finaliser"] = options
         return bool(keys or options)
 
+    @staticmethod
+    def _move_encoders(ckpt_state: dict[str, Any]) -> bool:
+        """Move encoder weights into 'encoders'.
+
+        The parameter order does not change, so the optimizer state is kept.
+
+        Returns:
+            Whether the checkpoint changed.
+
+        """
+        state_dict = ckpt_state.get("state_dict", {})
+        moved = _legacy_encoder_keys(ckpt_state)
+        for old_key, new_key in moved.items():
+            state_dict[new_key] = state_dict.pop(old_key)
+        return bool(moved)
+
     def upgrade(self, *, trusted: bool = False) -> CheckpointFile:  # noqa: C901
         """Upgrade the checkpoint and its config to the current format.
 
@@ -466,7 +510,7 @@ class LegacyCheckpointFile:
         'predict' settings with 'variables' and 'window' ones, and to move the
         finaliser settings from 'model.decoder' to 'model.finaliser'. In the checkpoint,
         learned skip connection weights and finaliser settings move from the decoder to
-        the finaliser.
+        the finaliser, and encoder weights move into 'encoders'.
 
         Args:
             trusted: Whether the checkpoint comes from a trusted source. A checkpoint
@@ -516,8 +560,9 @@ class LegacyCheckpointFile:
             "dict[str, Any]", self._rename(to_plain_types(ckpt_state), renamed)
         )
         separated = self._separate_finaliser(ckpt_state)
+        moved_encoders = self._move_encoders(ckpt_state)
 
-        if unsafe or renamed or separated:
+        if unsafe or renamed or separated or moved_encoders:
 
             def write_upgraded_checkpoint(tmp_path: Path) -> None:
                 torch.save(ckpt_state, tmp_path)

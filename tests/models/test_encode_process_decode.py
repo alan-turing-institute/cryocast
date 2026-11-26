@@ -14,7 +14,7 @@ from torch.utils.data import DataLoader
 from cryocast.losses import LeadTimeWeightedLoss
 from cryocast.models import EncodeProcessDecode
 from cryocast.models.decoders import BaseDecoder
-from cryocast.models.encoders import BaseEncoder
+from cryocast.models.encoders import BaseEncoder, EncoderCollection
 from cryocast.models.objectives import (
     LatentObjective,
     PhysicalObjective,
@@ -170,7 +170,7 @@ def _oracle_model(
     output_space = DataSpace(channels=1, name="sic", shape=shape)
     return EncodeProcessDecode(
         name="oracle",
-        encoders=[_ScaledEncoder(data_space_in=sic, scale=1.0)],
+        encoders=EncoderCollection([_ScaledEncoder(data_space_in=sic, scale=1.0)]),
         processor=processor
         or DictConfig({"_target_": f"{__name__}.{_OracleProcessor.__name__}"}),
         decoder=_ScaledDecoder(
@@ -555,7 +555,7 @@ class TestEncodeProcessDecode:
         history = torch.rand(2, 2, cfg_input_space["channels"], 16, 16)
         future = torch.rand(2, 2, cfg_input_space["channels"], 16, 16)
 
-        expected = model._encode_inputs({name: future})
+        expected = model.encoders({name: future})
         actual = LatentObjective._encode_future_inputs(
             model,
             {name: history, f"future_{name}": future, "target": future[:, :, 2:3]},
@@ -590,10 +590,12 @@ class TestEncodeProcessDecode:
         output_space = DataSpace(channels=1, name="sic", shape=shape)
         model = EncodeProcessDecode(
             name="oracle",
-            encoders=[
-                _ScaledEncoder(data_space_in=era5, scale=1.0),
-                _ScaledEncoder(data_space_in=sic, scale=1.0),
-            ],
+            encoders=EncoderCollection(
+                [
+                    _ScaledEncoder(data_space_in=era5, scale=1.0),
+                    _ScaledEncoder(data_space_in=sic, scale=1.0),
+                ]
+            ),
             processor=DictConfig(
                 {"_target_": f"{__name__}.{_OracleProcessor.__name__}"}
             ),

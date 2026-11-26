@@ -144,6 +144,29 @@ class TestLoadDict:
 
         assert f"cryocast checkpoint upgrade {path}" in str(exc_info.value)
 
+    @pytest.mark.parametrize(
+        "legacy_key",
+        ["encoder_sic_north.conv.weight", "sic-north.conv.weight"],
+        ids=["full-model", "decoder-stage"],
+    )
+    def test_refuses_encoders_outside_encoders(
+        self, legacy_key: str, tmp_path: Path
+    ) -> None:
+        """Suggest upgrading a checkpoint saved before encoders were collected."""
+        path = tmp_path / "last.ckpt"
+        torch.save(
+            {
+                "hyper_parameters": {"input_spaces": [{"name": "sic-north"}]},
+                "state_dict": {legacy_key: torch.ones(2)},
+            },
+            path,
+        )
+
+        with pytest.raises(OutdatedCheckpointError) as exc_info:
+            CheckpointFile(path).load_dict()
+
+        assert f"cryocast checkpoint upgrade {path}" in str(exc_info.value)
+
     def test_loads_finaliser_skip_connection_weights(self, tmp_path: Path) -> None:
         """Load a checkpoint that keeps its skip connection weights in the finaliser."""
         path = tmp_path / "decoder.epoch=1-step=1.ckpt"
@@ -659,6 +682,44 @@ class TestUpgrade:
         assert upgraded["optimizer_states"] == [
             {"state": {}, "param_groups": param_groups}
         ]
+
+    @pytest.mark.parametrize(
+        "legacy_key",
+        ["encoder_sic_north.conv.weight", "sic-north.conv.weight"],
+        ids=["full-model", "decoder-stage"],
+    )
+    def test_moves_encoder_weights_into_encoders(
+        self, legacy_key: str, tmp_path: Path
+    ) -> None:
+        """Move encoder weights into 'encoders' and keep the optimizer state."""
+        path = tmp_path / "checkpoints" / "last.ckpt"
+        path.parent.mkdir()
+        weight, other = torch.ones(2), torch.zeros(2)
+        optimizer_states = [
+            {"state": {0: {"exp_avg": other}}, "param_groups": [{"params": [0, 1]}]}
+        ]
+        torch.save(
+            {
+                "hyper_parameters": {"input_spaces": [{"name": "sic-north"}]},
+                "optimizer_states": optimizer_states,
+                "state_dict": {legacy_key: weight, "decoder.conv.weight": other},
+            },
+            path,
+        )
+
+        LegacyCheckpointFile(CheckpointFile(path)).upgrade()
+
+        upgraded = CheckpointFile(path).load_dict()
+        assert upgraded["state_dict"].keys() == {
+            "encoders.encoder_sic_north.conv.weight",
+            "decoder.conv.weight",
+        }
+        assert torch.equal(
+            upgraded["state_dict"]["encoders.encoder_sic_north.conv.weight"], weight
+        )
+        assert torch.equal(
+            upgraded["optimizer_states"][0]["state"][0]["exp_avg"], other
+        )
 
     def test_moves_finaliser_options_from_decoder_hyperparameters(
         self, tmp_path: Path

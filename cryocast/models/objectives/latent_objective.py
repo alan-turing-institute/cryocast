@@ -112,7 +112,7 @@ class LatentObjective(TrainingObjective):
         target: TensorNTCHW,
     ) -> tuple[TensorNTCHW, torch.Tensor]:
         # Encode history and future inputs into the combined latent space.
-        history_latent = model._encode_inputs(batch)
+        history_latent = model.encoders(batch)
         future_latent = self._encode_future_inputs(
             model, batch, with_grad=self.loss_weights["reconstruction"] > 0
         )
@@ -244,7 +244,7 @@ class LatentObjective(TrainingObjective):
         # Do not record gradients unless the reconstruction loss needs them. This saves
         # the memory for the encoder activations over the forecast steps.
         with torch.set_grad_enabled(with_grad and torch.is_grad_enabled()):
-            return model._encode_inputs(future_inputs)
+            return model.encoders(future_inputs)
 
     @staticmethod
     def _prediction_loss(

@@ -5,13 +5,13 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, ClassVar
 
 import hydra
-import torch
 from omegaconf import DictConfig
 
 from cryocast.losses import LeadTimeWeightedLoss
 from cryocast.models import BaseModel
+from cryocast.models.encoders import EncoderCollection
 from cryocast.models.finalisers import Finaliser
-from cryocast.types import DataContext, DataSpace, TensorNTCHW, TrainingContext
+from cryocast.types import DataContext, TensorNTCHW, TrainingContext
 
 from .encoder_stage import EncoderStage
 
@@ -61,32 +61,15 @@ class DecoderStage(BaseModel):
             raise ValueError(msg)
 
         # Copy encoders from EncoderStages, freeze their parameters and register them.
-        self.encoder_names = [encoder.dataset_name for encoder in encoders]
-        self.encoders = [
-            copy.deepcopy(encoder.encoder).freeze() for encoder in encoders
-        ]
-        for encoder in self.encoders:
-            self.add_module(encoder.name, encoder)
-
-        # Verify the output channels for each encoder
-        for encoder in self.encoders:
-            encoder.verify_output_channels(self.device)
-
-        # Build combined latent DataSpace by summing channels across all encoders
-        total_channels = sum(
-            encoder.data_space_out.channels for encoder in self.encoders
-        )
-        combined_latent_space = DataSpace(
-            channels=total_channels,
-            name="combined_latent",
-            shape=self.encoders[0].data_space_out.shape,
-        )
+        self.encoders = EncoderCollection(
+            [copy.deepcopy(encoder.encoder) for encoder in encoders]
+        ).freeze()
 
         # Decode from combined latent space to the configured output space
         self.target_name = target_dataset_name
         self.decoder: BaseDecoder = hydra.utils.instantiate(
             decoder,
-            data_space_in=combined_latent_space,
+            data_space_in=self.encoders.latent_space,
             data_space_out=self.output_space,
         )
 
@@ -133,17 +116,12 @@ class DecoderStage(BaseModel):
     def forward(self, inputs: dict[str, TensorNTCHW]) -> TensorNTCHW:
         """Forward step of the model.
 
-        - squeeze time dimension from each input to get [NCHW]
-        - encode each dataset with its corresponding frozen encoder
-        - concatenate latent representations along the channel dimension
-        - decode to target space
+        - encode each dataset with its corresponding frozen encoder and concatenate
+          the latent representations along the channel dimension
+        - squeeze the time dimension to get NCHW and decode to target space
         - apply the finaliser, with the persistence entry as the skip anchor
         """
-        latents = [
-            encoder(inputs[name].squeeze(1))
-            for name, encoder in zip(self.encoder_names, self.encoders, strict=True)
-        ]
-        raw = self.decoder(torch.cat(latents, dim=1))
+        raw = self.decoder(self.encoders(inputs).squeeze(1))
         return self.finaliser(raw, anchor=inputs["persistence"].squeeze(1)).unsqueeze(1)
 
     def process_batch(
@@ -162,7 +140,7 @@ class DecoderStage(BaseModel):
         """
         return {
             name: batch[name][:, -1, :, :, :].unsqueeze(1)
-            for name in self.encoder_names
+            for name in self.encoders.names
         } | {
             "target": batch[self.target_name][
                 :, -1, self.target_variable_indices, :, :

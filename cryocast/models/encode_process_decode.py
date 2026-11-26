@@ -9,12 +9,11 @@ from typing_extensions import override
 
 from cryocast.models.common import ExponentialRelaxation
 from cryocast.models.decoders import BaseDecoder
-from cryocast.models.encoders import BaseEncoder
+from cryocast.models.encoders import EncoderCollection
 from cryocast.models.finalisers import Finaliser
 from cryocast.models.objectives import TrainingObjective, build_training_objective
 from cryocast.models.processors import BaseProcessor
 from cryocast.types import (
-    DataSpace,
     ModelStepOutput,
     RolloutSpace,
     RolloutStrategy,
@@ -46,7 +45,7 @@ class EncodeProcessDecode(BaseModel):
     def __init__(  # noqa: PLR0913
         self,
         *,
-        encoders: DictConfig | list[BaseEncoder],
+        encoders: DictConfig | EncoderCollection,
         processor: DictConfig | BaseProcessor,
         decoder: DictConfig | BaseDecoder,
         finaliser: Mapping[str, Any] | Finaliser | None = None,
@@ -64,7 +63,8 @@ class EncodeProcessDecode(BaseModel):
         objective. See `build_training_objective`.
 
         Args:
-            encoders: DictConfig or list of BaseEncoder, one per input dataset.
+            encoders: DictConfig or EncoderCollection, with one encoder per input
+                dataset.
             processor: DictConfig or BaseProcessor, the latent-space processor.
             decoder: DictConfig or BaseDecoder, the decoder from latent to raw output
                 space.
@@ -92,60 +92,26 @@ class EncodeProcessDecode(BaseModel):
             **kwargs,
         )
 
-        # Add one encoder per dataset
-        try:
-            self.encoders: list[BaseEncoder] = (
-                [
-                    hydra.utils.instantiate(
-                        encoders[input_space.name],
-                        data_space_in=input_space,
-                        latent_space=encoders["latent_space"],
-                        latitudes_fn=self.latitudes_fn,
-                        longitudes_fn=self.longitudes_fn,
-                    )
-                    for input_space in self.input_spaces
-                ]
-                if isinstance(encoders, Mapping)
-                else [
-                    encoder
-                    for input_space in self.input_spaces
-                    for encoder in encoders
-                    if encoder.name == input_space.name
-                ]
+        # Add one encoder per dataset, in the order of the input spaces
+        self.encoders: EncoderCollection = (
+            encoders
+            if isinstance(encoders, EncoderCollection)
+            else EncoderCollection.from_config(
+                encoders,
+                self.input_spaces,
+                latitudes_fn=self.latitudes_fn,
+                longitudes_fn=self.longitudes_fn,
             )
-        except KeyError as exc:
+        )
+        if self.encoders.names != [space.name for space in self.input_spaces]:
             msg = (
-                f"Error instantiating encoders: {exc}. Please ensure that encoders are "
-                f"specified for all input spaces: {self.input_spaces}"
-            )
-            raise ValueError(msg) from exc
-
-        # Because the encoders are stored as `list[Module]`` to ensure consistent
-        # ordering, `self.encoders` will not be automatically registered as Lightning
-        # submodules. We therefore do so explicitly here.
-        for input_space, module in zip(self.input_spaces, self.encoders, strict=True):
-            module_name = f"encoder_{input_space.name}".lower().replace("-", "_")
-            self.add_module(module_name, module)
-
-        # Confirm that all encoders have the same output shape
-        latent_shapes = {encoder.data_space_out.shape for encoder in self.encoders}
-        if len(latent_shapes) != 1:
-            msg = (
-                f"Expected all encoders to have the same output shape, but found "
-                f"{len(latent_shapes)} different shapes: {latent_shapes}"
+                f"Expected one encoder for each input space {self.input_spaces}, but "
+                f"found encoders for {self.encoders.names}."
             )
             raise ValueError(msg)
-
-        # Verify the output channels for each encoder
-        for encoder in self.encoders:
-            encoder.verify_output_channels(self.device)
+        combined_latent_space = self.encoders.latent_space
 
         # Add a processor
-        combined_latent_space = DataSpace(
-            name="combined_latent_space",
-            channels=sum(encoder.data_space_out.channels for encoder in self.encoders),
-            shape=latent_shapes.pop(),
-        )
         self.processor: BaseProcessor = (
             processor
             if isinstance(processor, BaseProcessor)
@@ -316,22 +282,6 @@ class EncodeProcessDecode(BaseModel):
             raise ValueError(msg)
         return climatology
 
-    def _encode_inputs(self, inputs: dict[str, TensorNTCHW]) -> TensorNTCHW:
-        """Encode all inputs into latent space, concatenating on the channel dimension.
-
-        Args:
-            inputs: Dictionary with one TensorNTCHW entry per input dataset with shape
-                (batch, n_history_steps, n_input_channels_k, H_input_k, W_input_k)
-
-        Returns:
-            TensorNTCHW with shape (batch_size, n_history_steps, n_latent_channels_total, latent_height, latent_width)
-
-        """
-        latent_inputs: list[TensorNTCHW] = [
-            encoder.rollout(inputs[encoder.name]) for encoder in self.encoders
-        ]
-        return torch.cat(latent_inputs, dim=2)
-
     def _forward_rollout_latent(self, inputs: dict[str, TensorNTCHW]) -> TensorNTCHW:
         """Rollout to the desired number of forecast steps in latent space.
 
@@ -353,7 +303,7 @@ class EncodeProcessDecode(BaseModel):
 
         """
         # Encode inputs into latent space: tensor with (batch_size, n_history_steps, n_latent_channels_total, latent_height, latent_width)
-        latent_input_combined: TensorNTCHW = self._encode_inputs(inputs)
+        latent_input_combined: TensorNTCHW = self.encoders(inputs)
 
         # Process in latent space: tensor with (batch_size, n_forecast_steps, n_latent_channels_total, latent_height, latent_width)
         latent_output: TensorNTCHW = self.processor.rollout(
@@ -422,7 +372,7 @@ class EncodeProcessDecode(BaseModel):
 
             # Encode inputs to latent space
             # -> (B, n_history, C_latent_total, H_latent, W_latent)
-            latent: TensorNTCHW = self._encode_inputs(windows)
+            latent: TensorNTCHW = self.encoders(windows)
 
             # Process in latent space
             # -> (B, C_latent_total, H_latent, W_latent)

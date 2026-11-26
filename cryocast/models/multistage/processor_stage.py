@@ -32,9 +32,7 @@ class ProcessorStage(EncodeProcessDecode):
         - copy the decoder and finaliser from DecoderStage and freeze their parameters
         """
         super().__init__(
-            encoders=[
-                copy.deepcopy(encoder).freeze() for encoder in decoder_model.encoders
-            ],
+            encoders=copy.deepcopy(decoder_model.encoders).freeze(),
             processor=processor,
             decoder=copy.deepcopy(decoder_model.decoder).freeze(),
             finaliser=copy.deepcopy(decoder_model.finaliser).freeze(),

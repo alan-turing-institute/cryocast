@@ -160,7 +160,7 @@ class TestDecoderStage:
             target_dataset_name="target",
         )
         # The decoder reads from the concatenation of all encoder latent spaces
-        assert decoder_stage.encoder_names == ["test-input", "second-input"]
+        assert decoder_stage.encoders.names == ["test-input", "second-input"]
         assert decoder_stage.decoder.data_space_in.channels == (
             encoder_stage.encoder.data_space_out.channels
             + second_encoder_stage.encoder.data_space_out.channels
@@ -192,7 +192,7 @@ class TestDecoderStage:
         processed = decoder_stage.process_batch(batch)
 
         # Every encoder input is sliced at the target timestamp
-        for name in decoder_stage.encoder_names:
+        for name in decoder_stage.encoders.names:
             assert torch.equal(processed[name], batch[name][:, -1].unsqueeze(1))
         processed.pop("target")
         assert decoder_stage(processed).shape == (
@@ -288,7 +288,7 @@ class TestDecoderStage:
         assert decoder_stage.n_history_steps == encoder_stage.n_history_steps
         assert [s.to_dict() for s in decoder_stage.input_spaces] == [cfg_input_space]
         assert decoder_stage.output_space.to_dict() == cfg_output_space
-        assert decoder_stage.encoder_names == ["test-input"]
+        assert decoder_stage.encoders.names == ["test-input"]
         # Single-channel metrics skipped by the multi-channel encoder stage are restored
         assert set(decoder_stage.validation_metrics.keys()) == {
             spec["name"] for spec in cfg_metrics
