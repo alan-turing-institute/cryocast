@@ -1,3 +1,4 @@
+import dataclasses
 from typing import Any
 
 import pytest
@@ -8,12 +9,14 @@ from cryocast.models.multistage import DecoderStage, EncoderStage, ProcessorStag
 from cryocast.models.objectives import LatentObjective
 from cryocast.models.processors import BaseProcessor
 from cryocast.types import (
+    DataContext,
     DataSpace,
     ProcessorOutput,
     RolloutSpace,
     RolloutStrategy,
     SkipAnchorType,
     TensorNTCHW,
+    TrainingContext,
 )
 
 
@@ -56,6 +59,7 @@ class TestProcessorStage:
             optimizer=cfg_optimizer,
             output_space=cfg_output_space,
             scheduler=cfg_scheduler,
+            target_variable_indices=[0],
             lr_scheduler=cfg_lr_scheduler,
             loss=cfg_loss,
             metrics=cfg_metrics,
@@ -151,21 +155,30 @@ class TestProcessorStage:
 
     def test_latent_target_encodes_future_inputs(
         self,
+        data_context: DataContext,
+        training_context: TrainingContext,
         encoder_stage: EncoderStage,
         *,
         cfg_decoder: DictConfig,
         cfg_input_space: DictConfig,
     ) -> None:
-        decoder_stage = DecoderStage.from_template(
-            decoder=cfg_decoder,
-            encoders=[encoder_stage],
+        context = dataclasses.replace(
+            data_context,
             output_space=DataSpace(
                 channels=1, name=cfg_input_space["name"], shape=cfg_input_space["shape"]
             ),
-            target_dataset_name=cfg_input_space["name"],
             target_variable_indices=[2],
         )
+        decoder_stage = DecoderStage.from_template(
+            data_context=context,
+            training_context=training_context,
+            decoder=cfg_decoder,
+            encoders=[encoder_stage],
+            target_dataset_name=cfg_input_space["name"],
+        )
         processor_stage = ProcessorStage.from_template(
+            data_context=context,
+            training_context=training_context,
             processor=DictConfig(
                 {"_target_": f"{__name__}.{_CaptureLatentLossProcessor.__name__}"}
             ),
@@ -208,6 +221,8 @@ class TestProcessorStage:
     )
     def test_from_template_forwards_rollout_strategy(
         self,
+        data_context: DataContext,
+        training_context: TrainingContext,
         encoder_stage: EncoderStage,
         *,
         cfg_decoder: DictConfig,
@@ -216,16 +231,23 @@ class TestProcessorStage:
         expected: RolloutStrategy,
     ) -> None:
         # Physical rollout requires the target dataset to also be a model input
-        decoder_stage = DecoderStage.from_template(
-            decoder=cfg_decoder,
-            encoders=[encoder_stage],
+        context = dataclasses.replace(
+            data_context,
             output_space=DataSpace(
                 channels=1, name=cfg_input_space["name"], shape=cfg_input_space["shape"]
             ),
-            target_dataset_name=cfg_input_space["name"],
             target_variable_indices=[2],
         )
+        decoder_stage = DecoderStage.from_template(
+            data_context=context,
+            training_context=training_context,
+            decoder=cfg_decoder,
+            encoders=[encoder_stage],
+            target_dataset_name=cfg_input_space["name"],
+        )
         processor_stage = ProcessorStage.from_template(
+            data_context=context,
+            training_context=training_context,
             processor=cfg_processor,
             decoder_model=decoder_stage,
             rollout_strategy=expected,
@@ -238,6 +260,8 @@ class TestProcessorStage:
 
     def test_from_template_copies_frozen_finaliser_from_decoder_stage(
         self,
+        data_context: DataContext,
+        training_context: TrainingContext,
         encoder_stage: EncoderStage,
         *,
         cfg_processor: DictConfig,
@@ -245,16 +269,18 @@ class TestProcessorStage:
     ) -> None:
         # The gated skip connection has weights
         decoder_stage = DecoderStage.from_template(
+            data_context=data_context,
+            training_context=training_context,
             decoder=DictConfig(
                 {"_target_": "cryocast.models.decoders.NaiveLinearDecoder"}
             ),
             finaliser={"skip_connection": {"method": "gated"}},
             encoders=[encoder_stage],
-            output_space=DataSpace.from_dict(cfg_output_space),
             target_dataset_name="target",
-            target_variable_indices=[0],
         )
         processor_stage = ProcessorStage.from_template(
+            data_context=data_context,
+            training_context=training_context,
             processor=cfg_processor,
             decoder_model=decoder_stage,
             rollout_strategy=RolloutStrategy.from_options(),
@@ -303,10 +329,14 @@ class TestProcessorStage:
 
     def test_from_template_builds_processor_stage_from_decoder_stage(
         self,
+        data_context: DataContext,
+        training_context: TrainingContext,
         decoder_stage: DecoderStage,
         cfg_processor: DictConfig,
     ) -> None:
         processor_stage = ProcessorStage.from_template(
+            data_context=data_context,
+            training_context=training_context,
             processor=cfg_processor,
             decoder_model=decoder_stage,
             rollout_strategy=RolloutStrategy.from_options(),

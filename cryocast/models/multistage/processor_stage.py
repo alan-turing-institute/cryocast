@@ -1,11 +1,12 @@
 import copy
+import dataclasses
 import logging
 from typing import Any, ClassVar
 
 from omegaconf import DictConfig
 
 from cryocast.models import EncodeProcessDecode
-from cryocast.types import RolloutStrategy
+from cryocast.types import DataContext, RolloutStrategy, TrainingContext
 
 from .decoder_stage import DecoderStage
 
@@ -29,11 +30,7 @@ class ProcessorStage(EncodeProcessDecode):
 
         - copy encoders from DecoderStage and freeze their parameters
         - copy the decoder and finaliser from DecoderStage and freeze their parameters
-        - copy target_variable_indices from checkpoint or from DecoderStage
         """
-        kwargs.setdefault(
-            "target_variable_indices", decoder_model.target_variable_indices
-        )
         super().__init__(
             encoders=[
                 copy.deepcopy(encoder).freeze() for encoder in decoder_model.encoders
@@ -49,41 +46,37 @@ class ProcessorStage(EncodeProcessDecode):
     def from_template(
         cls,
         *,
+        data_context: DataContext,
+        training_context: TrainingContext,
         processor: DictConfig,
         decoder_model: DecoderStage,
         rollout_strategy: RolloutStrategy,
-        mask_dir: str | None = None,
     ) -> "ProcessorStage":
         """Create a ProcessorStage from a trained DecoderStage.
 
-        The encoders, decoder and training settings come from the DecoderStage. Give the
+        The encoders, decoder and finaliser come from the DecoderStage. Give the
         rollout strategy of the full model, so that the processor trains in the same
         mode as the full model is finetuned and evaluated.
 
         Args:
+            data_context: The data context of the full model.
+            training_context: The training context of the full model.
             processor: Config for the trainable processor.
-            decoder_model: Trained DecoderStage that supplies the frozen encoders and
-                decoder.
+            decoder_model: Trained DecoderStage that supplies the frozen encoders,
+                decoder and finaliser.
             rollout_strategy: The rollout strategy of the full model.
-            mask_dir: Directory that contains the masks for the finaliser, if any.
 
         """
+        stage_context = dataclasses.replace(
+            data_context, input_spaces=decoder_model.input_spaces
+        )
         return cls(
+            **stage_context.to_kwargs(),
+            **training_context.to_kwargs(),
             decoder_model=decoder_model,
-            hemisphere=decoder_model.hemisphere,
-            input_spaces=[s.to_dict() for s in decoder_model.input_spaces],
-            loss=copy.deepcopy(decoder_model.loss_cfg),
-            mask_dir=mask_dir,
-            lr_scheduler=copy.deepcopy(decoder_model.lr_scheduler_cfg),
-            n_forecast_steps=decoder_model.n_forecast_steps,
-            n_history_steps=decoder_model.n_history_steps,
-            name=f"processor_{decoder_model.n_history_steps}_to_{decoder_model.n_forecast_steps}",
-            optimizer=copy.deepcopy(decoder_model.optimizer_cfg),
-            output_space=decoder_model.output_space.to_dict(),
+            name=f"processor_{data_context.n_history_steps}_to_{data_context.n_forecast_steps}",
             processor=processor,
+            relaxation_tau=rollout_strategy.relaxation_tau,
             rollout_space=rollout_strategy.space,
             skip_anchor=rollout_strategy.anchor,
-            relaxation_tau=rollout_strategy.relaxation_tau,
-            scheduler=copy.deepcopy(decoder_model.scheduler_cfg),
-            metrics=copy.deepcopy(list(decoder_model.metric_cfgs.values())),
         )

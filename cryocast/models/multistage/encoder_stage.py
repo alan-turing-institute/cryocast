@@ -1,13 +1,14 @@
-import copy
+import dataclasses
 import logging
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 import hydra
 from omegaconf import DictConfig
 
 from cryocast.losses import LeadTimeWeightedLoss
-from cryocast.models import BaseModel, EncodeProcessDecode
-from cryocast.types import DataSpace, TensorNTCHW
+from cryocast.models import BaseModel
+from cryocast.types import DataContext, DataSpace, TensorNTCHW, TrainingContext
 
 if TYPE_CHECKING:
     from cryocast.models.decoders import BaseDecoder
@@ -67,36 +68,46 @@ class EncoderStage(BaseModel):
         return self.encoder.data_space_in.name
 
     @classmethod
-    def from_template(
+    def from_template(  # noqa: PLR0913
         cls,
         *,
-        channel_names: list[str],
+        data_context: DataContext,
+        training_context: TrainingContext,
+        channel_names: Sequence[str],
         data_space_in: DataSpace,
-        dataset: str,
         decoder: DictConfig,
         encoder: DictConfig,
-        template: EncodeProcessDecode,
+        latent_space: tuple[int, int],
     ) -> "EncoderStage":
-        """Create an EncoderStage from an existing EncodeProcessDecode template."""
-        return cls(
+        """Create an EncoderStage that reconstructs one input of the full model.
+
+        Args:
+            data_context: The data context of the full model.
+            training_context: The training context of the full model.
+            channel_names: Names of the channels in the input.
+            data_space_in: Data space of the input to reconstruct.
+            decoder: Config for the disposable decoder.
+            encoder: Config for the trainable encoder.
+            latent_space: Shape of the latent space of the full model.
+
+        """
+        # The stage reconstructs its input, so it has no forecast target or mask
+        stage_context = dataclasses.replace(
+            data_context,
             channel_names=channel_names,
+            input_spaces=[data_space_in],
+            mask_dir=None,
+            output_space=data_space_in,
+            target_variable_indices=None,
+        )
+        return cls(
+            **stage_context.to_kwargs(),
+            **training_context.to_kwargs(),
             data_space_in=data_space_in,
             decoder=decoder,
             encoder=encoder,
-            hemisphere=template.hemisphere,
-            input_spaces=[data_space_in.to_dict()],
-            latent_space=template.encoders[0].data_space_out.shape,
-            latitudes_fn=template.latitudes_fn,
-            longitudes_fn=template.longitudes_fn,
-            lr_scheduler=copy.deepcopy(template.lr_scheduler_cfg),
-            n_forecast_steps=template.n_forecast_steps,
-            n_history_steps=template.n_history_steps,
-            name=f"{dataset}_encoder".replace("-", "_"),
-            optimizer=copy.deepcopy(template.optimizer_cfg),
-            output_space=data_space_in.to_dict(),
-            scheduler=copy.deepcopy(template.scheduler_cfg),
-            loss=copy.deepcopy(template.loss_cfg),
-            metrics=copy.deepcopy(list(template.metric_cfgs.values())),
+            latent_space=latent_space,
+            name=f"{data_space_in.name}_encoder".replace("-", "_"),
         )
 
     def forward(self, inputs: dict[str, TensorNTCHW]) -> TensorNTCHW:

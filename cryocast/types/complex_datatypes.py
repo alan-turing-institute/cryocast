@@ -1,4 +1,5 @@
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+import copy
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 from functools import cached_property
@@ -10,7 +11,7 @@ from torch import Tensor
 from .annotations import TensorNTCHW
 from .constants import SEA_ICE_THRESHOLD
 from .enums import DiffMode, Hemisphere, RolloutSpace, SkipAnchorType
-from .protocols import SupportsMetadataFromDataset
+from .protocols import SupportsDataContext, SupportsMetadataFromDataset
 
 
 class DataSpace:
@@ -79,6 +80,57 @@ class DataSpace:
         return DictConfig(
             {"channels": self.channels, "name": self.name, "shape": self.shape}
         )
+
+
+@dataclass(frozen=True, kw_only=True)
+class DataContext:
+    """The model arguments that come from the data, not from the model config.
+
+    Use `dataclasses.replace` to make the context for a model that sees a different
+    part of the data, e.g. an encoder stage that reconstructs a single input.
+    """
+
+    hemisphere: Hemisphere | str
+    input_spaces: Sequence[DataSpace]
+    output_space: DataSpace
+    n_history_steps: int
+    n_forecast_steps: int
+    channel_names: Sequence[str] | None = None
+    target_variable_indices: Sequence[int] | None = None
+    mask_dir: str | None = None
+    latitudes_fn: Callable[[], dict[str, list[float]]] | None = None
+    longitudes_fn: Callable[[], dict[str, list[float]]] | None = None
+
+    @classmethod
+    def from_data_module(cls, data_module: SupportsDataContext) -> "DataContext":
+        """Make the context for a model that forecasts the data module's target."""
+        return cls(
+            hemisphere=data_module.hemisphere,
+            input_spaces=data_module.input_spaces,
+            output_space=data_module.output_space,
+            n_history_steps=data_module.n_history_steps,
+            n_forecast_steps=data_module.n_forecast_steps,
+            channel_names=data_module.target_variables,
+            target_variable_indices=data_module.target_variable_indices,
+            mask_dir=str(data_module.mask_directory),
+            latitudes_fn=lambda: data_module.latitudes,
+            longitudes_fn=lambda: data_module.longitudes,
+        )
+
+    def to_kwargs(self) -> dict[str, Any]:
+        """Return the context as `BaseModel` keyword arguments."""
+        return {
+            "channel_names": self.channel_names,
+            "hemisphere": self.hemisphere,
+            "input_spaces": [space.to_dict() for space in self.input_spaces],
+            "latitudes_fn": self.latitudes_fn,
+            "longitudes_fn": self.longitudes_fn,
+            "mask_dir": self.mask_dir,
+            "n_forecast_steps": self.n_forecast_steps,
+            "n_history_steps": self.n_history_steps,
+            "output_space": self.output_space.to_dict(),
+            "target_variable_indices": self.target_variable_indices,
+        }
 
 
 @dataclass(frozen=True)
@@ -364,3 +416,42 @@ class Timespan:
     def __getitem__(self, step: int) -> "datetime":
         """Return the date at a given step index from the start of the timespan."""
         return self._dates[step]
+
+
+@dataclass(frozen=True, kw_only=True)
+class TrainingContext:
+    """The optimizer, scheduler, loss and metric configs that a model trains with."""
+
+    loss: Mapping[str, Any]
+    lr_scheduler: Mapping[str, Any]
+    metrics: Sequence[Mapping[str, Any]]
+    optimizer: Mapping[str, Any]
+    scheduler: Mapping[str, Any]
+
+    @classmethod
+    def from_config(cls, config: DictConfig) -> "TrainingContext":
+        """Read the training setup from the full config, as plain resolved types."""
+
+        def to_plain(node: Any) -> Any:  # noqa: ANN401
+            return OmegaConf.to_container(node, resolve=True)
+
+        return cls(
+            loss=to_plain(config["loss"]),
+            lr_scheduler=to_plain(config["train"]["lr_scheduler"]),
+            metrics=to_plain(config["reporting"]["metrics"]),
+            optimizer=to_plain(config["train"]["optimizer"]),
+            scheduler=to_plain(config["train"]["scheduler"]),
+        )
+
+    def to_kwargs(self) -> dict[str, Any]:
+        """Return copies of the configs as `BaseModel` keyword arguments.
+
+        Each model gets its own copies, so that no model can change another's config.
+        """
+        return {
+            "loss": copy.deepcopy(self.loss),
+            "lr_scheduler": copy.deepcopy(self.lr_scheduler),
+            "metrics": copy.deepcopy(list(self.metrics)),
+            "optimizer": copy.deepcopy(self.optimizer),
+            "scheduler": copy.deepcopy(self.scheduler),
+        }

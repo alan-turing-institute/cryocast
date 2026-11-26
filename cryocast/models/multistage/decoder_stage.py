@@ -1,4 +1,5 @@
 import copy
+import dataclasses
 import logging
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -10,7 +11,7 @@ from omegaconf import DictConfig
 from cryocast.losses import LeadTimeWeightedLoss
 from cryocast.models import BaseModel
 from cryocast.models.finalisers import Finaliser
-from cryocast.types import DataSpace, TensorNTCHW
+from cryocast.types import DataContext, DataSpace, TensorNTCHW, TrainingContext
 
 from .encoder_stage import EncoderStage
 
@@ -95,36 +96,38 @@ class DecoderStage(BaseModel):
         )
 
     @classmethod
-    def from_template(  # noqa: PLR0913
+    def from_template(
         cls,
         *,
+        data_context: DataContext,
+        training_context: TrainingContext,
         decoder: DictConfig,
         encoders: list[EncoderStage],
-        output_space: DataSpace,
         target_dataset_name: str,
-        target_variable_indices: list[int],
         finaliser: Mapping[str, Any] | None = None,
-        mask_dir: str | None = None,
     ) -> "DecoderStage":
-        """Create a DecoderStage from a list of trained EncoderStages."""
+        """Create a DecoderStage from a list of trained EncoderStages.
+
+        Args:
+            data_context: The data context of the full model.
+            training_context: The training context of the full model.
+            decoder: Config for the trainable decoder.
+            encoders: Trained EncoderStages, one for each input.
+            target_dataset_name: Name of the dataset that holds the target.
+            finaliser: Options for the finaliser.
+
+        """
+        stage_context = dataclasses.replace(
+            data_context, input_spaces=[e.encoder.data_space_in for e in encoders]
+        )
         return cls(
+            **stage_context.to_kwargs(),
+            **training_context.to_kwargs(),
             decoder=decoder,
-            finaliser=finaliser,
             encoders=encoders,
-            target_dataset_name=target_dataset_name,
-            target_variable_indices=target_variable_indices,
-            mask_dir=mask_dir,
-            hemisphere=encoders[0].hemisphere,
-            input_spaces=[e.encoder.data_space_in.to_dict() for e in encoders],
-            lr_scheduler=copy.deepcopy(encoders[0].lr_scheduler_cfg),
-            n_forecast_steps=encoders[0].n_forecast_steps,
-            n_history_steps=encoders[0].n_history_steps,
+            finaliser=finaliser,
             name=f"{target_dataset_name}_decoder".replace("-", "_"),
-            optimizer=copy.deepcopy(encoders[0].optimizer_cfg),
-            output_space=output_space.to_dict(),
-            scheduler=copy.deepcopy(encoders[0].scheduler_cfg),
-            loss=copy.deepcopy(encoders[0].loss_cfg),
-            metrics=copy.deepcopy(list(encoders[0].metric_cfgs.values())),
+            target_dataset_name=target_dataset_name,
         )
 
     def forward(self, inputs: dict[str, TensorNTCHW]) -> TensorNTCHW:

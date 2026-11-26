@@ -1,16 +1,17 @@
+import dataclasses
 import logging
 from pathlib import Path
 from typing import Any
 
 import lightning
+import numpy as np
 import pytest
 import torch
 from omegaconf import DictConfig, OmegaConf
 
 from cryocast.model_service.checkpoints import CheckpointFile, LegacyCheckpointFile
-from cryocast.models import EncodeProcessDecode
 from cryocast.models.multistage import EncoderStage
-from cryocast.types import DataSpace
+from cryocast.types import DataContext, DataSpace, TrainingContext
 
 
 class TestEncoderStage:
@@ -110,54 +111,38 @@ class TestEncoderStage:
     ) -> None:
         assert encoder_stage.dataset_name == "test-input"
 
-    def test_from_template_builds_encoder_stage_from_encode_process_decode(
+    def test_from_template_reconstructs_one_input_of_the_full_model(
         self,
+        data_context: DataContext,
+        training_context: TrainingContext,
         cfg_decoder: DictConfig,
         cfg_encoders: DictConfig,
-        cfg_processor: DictConfig,
         cfg_input_space: DictConfig,
-        cfg_output_space: DictConfig,
-        cfg_loss: DictConfig,
-        cfg_metrics: list[dict[str, Any]],
+        tmp_path: Path,
     ) -> None:
-        template = EncodeProcessDecode(
-            name="template",
-            encoders=cfg_encoders,
-            processor=cfg_processor,
-            decoder=cfg_decoder,
-            hemisphere="north",
-            input_spaces=[cfg_input_space],
-            n_forecast_steps=2,
-            n_history_steps=3,
-            output_space=cfg_output_space,
-            optimizer=DictConfig({}),
-            scheduler=DictConfig({}),
-            lr_scheduler=DictConfig({}),
-            loss=cfg_loss,
-            metrics=cfg_metrics,
-            target_variable_indices=[0],
-        )
-
+        # The target land mask is on another grid, so the stage must not load it
+        np.save(tmp_path / "land_mask.npy", np.ones((8, 8)))
         encoder_stage = EncoderStage.from_template(
+            data_context=dataclasses.replace(data_context, mask_dir=str(tmp_path)),
+            training_context=training_context,
             channel_names=["channel-0", "channel-1", "channel-2", "channel-3"],
             data_space_in=DataSpace.from_dict(cfg_input_space),
-            dataset="test-input",
             decoder=cfg_decoder,
             encoder=cfg_encoders["test-input"],
-            template=template,
+            latent_space=cfg_encoders["latent_space"],
         )
 
-        assert encoder_stage.hemisphere == template.hemisphere
-        assert encoder_stage.n_forecast_steps == template.n_forecast_steps
-        assert encoder_stage.n_history_steps == template.n_history_steps
-        assert (
-            encoder_stage.encoder.data_space_out.shape
-            == template.encoders[0].data_space_out.shape
+        assert encoder_stage.hemisphere == data_context.hemisphere
+        assert encoder_stage.n_forecast_steps == data_context.n_forecast_steps
+        assert encoder_stage.n_history_steps == data_context.n_history_steps
+        assert encoder_stage.encoder.data_space_out.shape == tuple(
+            cfg_encoders["latent_space"]
         )
         assert encoder_stage.name == "test_input_encoder"
         # The encoder stage reconstructs its own input, not the forecast target
         assert [s.to_dict() for s in encoder_stage.input_spaces] == [cfg_input_space]
         assert encoder_stage.output_space.to_dict() == cfg_input_space
+        assert encoder_stage.target_variable_indices == []
 
     # Parametrizing `cfg_loss` overrides the shared fixture of that name, which the
     # `encoder_stage` fixture consumes even though this test does not request it. The

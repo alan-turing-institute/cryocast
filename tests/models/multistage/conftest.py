@@ -4,7 +4,7 @@ import pytest
 from omegaconf import DictConfig
 
 from cryocast.models.multistage import DecoderStage, EncoderStage
-from cryocast.types import DataSpace
+from cryocast.types import DataContext, DataSpace, TrainingContext
 
 
 @pytest.fixture
@@ -108,4 +108,38 @@ def decoder_stage(
         lr_scheduler=cfg_lr_scheduler,
         loss=cfg_loss,
         metrics=cfg_metrics,
+    )
+
+
+@pytest.fixture
+def data_context(
+    cfg_input_space: DictConfig, cfg_output_space: DictConfig
+) -> DataContext:
+    """The context of a full model that matches `encoder_stage`."""
+    return DataContext(
+        hemisphere="north",
+        input_spaces=[DataSpace.from_dict(cfg_input_space)],
+        output_space=DataSpace.from_dict(cfg_output_space),
+        n_history_steps=2,
+        n_forecast_steps=1,
+        target_variable_indices=[0],
+    )
+
+
+@pytest.fixture
+def training_context(
+    *,
+    cfg_optimizer: DictConfig,
+    cfg_scheduler: DictConfig,
+    cfg_lr_scheduler: DictConfig,
+    cfg_loss: DictConfig,
+    cfg_metrics: list[dict[str, Any]],
+) -> TrainingContext:
+    """The training setup of a full model."""
+    return TrainingContext(
+        loss=cfg_loss,
+        lr_scheduler=cfg_lr_scheduler,
+        metrics=cfg_metrics,
+        optimizer=cfg_optimizer,
+        scheduler=cfg_scheduler,
     )

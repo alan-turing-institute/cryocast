@@ -1,3 +1,4 @@
+import dataclasses
 import logging
 from typing import Any
 
@@ -6,7 +7,7 @@ import torch
 from omegaconf import DictConfig, OmegaConf
 
 from cryocast.models.multistage import DecoderStage, EncoderStage
-from cryocast.types import DataSpace
+from cryocast.types import DataContext, TrainingContext
 
 
 class TestDecoderStage:
@@ -42,20 +43,22 @@ class TestDecoderStage:
 
     def test_forward_applies_finaliser_with_persistence_anchor(
         self,
+        data_context: DataContext,
+        training_context: TrainingContext,
         encoder_stage: EncoderStage,
         cfg_input_space: DictConfig,
         cfg_output_space: DictConfig,
     ) -> None:
         """With an additive skip connection, a zero decoder output gives persistence."""
         decoder_stage = DecoderStage.from_template(
+            data_context=data_context,
+            training_context=training_context,
             decoder=DictConfig(
                 {"_target_": "cryocast.models.decoders.NaiveLinearDecoder"}
             ),
             finaliser={"skip_connection": {"method": "additive"}},
             encoders=[encoder_stage],
-            output_space=DataSpace.from_dict(cfg_output_space),
             target_dataset_name="target",
-            target_variable_indices=[0],
         )
         for parameter in decoder_stage.decoder.parameters():
             torch.nn.init.zeros_(parameter)
@@ -82,6 +85,8 @@ class TestDecoderStage:
     @pytest.mark.parametrize("n_history_steps", [2, 3], ids=["2-steps", "3-steps"])
     def test_process_batch_aligns_timesteps(
         self,
+        data_context: DataContext,
+        training_context: TrainingContext,
         encoder_stage: EncoderStage,
         *,
         skip_connection: dict[str, str] | None,
@@ -91,15 +96,16 @@ class TestDecoderStage:
     ) -> None:
         # Predict only channel 2 of a 3-channel target group, so that the selection of
         # target variables is visible in the processed batch.
+        context = dataclasses.replace(data_context, target_variable_indices=[2])
         decoder_stage = DecoderStage.from_template(
+            data_context=context,
+            training_context=training_context,
             decoder=DictConfig(
                 {"_target_": "cryocast.models.decoders.NaiveLinearDecoder"}
             ),
             finaliser={"skip_connection": skip_connection},
             encoders=[encoder_stage],
-            output_space=DataSpace.from_dict(cfg_output_space),
             target_dataset_name="target",
-            target_variable_indices=[2],
         )
         batch_size = 2
         test_input = torch.rand(
@@ -137,6 +143,8 @@ class TestDecoderStage:
 
     def test_multiple_encoders_are_combined(
         self,
+        data_context: DataContext,
+        training_context: TrainingContext,
         encoder_stage: EncoderStage,
         second_encoder_stage: EncoderStage,
         *,
@@ -145,11 +153,11 @@ class TestDecoderStage:
         cfg_output_space: DictConfig,
     ) -> None:
         decoder_stage = DecoderStage.from_template(
+            data_context=data_context,
+            training_context=training_context,
             decoder=cfg_decoder,
             encoders=[encoder_stage, second_encoder_stage],
-            output_space=DataSpace.from_dict(cfg_output_space),
             target_dataset_name="target",
-            target_variable_indices=[0],
         )
         # The decoder reads from the concatenation of all encoder latent spaces
         assert decoder_stage.encoder_names == ["test-input", "second-input"]
@@ -258,6 +266,8 @@ class TestDecoderStage:
 
     def test_from_template_builds_decoder_stage_from_encoder_stages(
         self,
+        data_context: DataContext,
+        training_context: TrainingContext,
         encoder_stage: EncoderStage,
         *,
         cfg_decoder: DictConfig,
@@ -266,11 +276,11 @@ class TestDecoderStage:
         cfg_metrics: list[dict[str, Any]],
     ) -> None:
         decoder_stage = DecoderStage.from_template(
+            data_context=data_context,
+            training_context=training_context,
             decoder=cfg_decoder,
             encoders=[encoder_stage],
-            output_space=DataSpace.from_dict(cfg_output_space),
             target_dataset_name="target",
-            target_variable_indices=[0],
         )
 
         assert decoder_stage.hemisphere == encoder_stage.hemisphere

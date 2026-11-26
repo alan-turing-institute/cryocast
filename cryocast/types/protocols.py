@@ -1,9 +1,50 @@
 from collections.abc import Sequence
 from functools import cached_property
-from typing import Any, Protocol, runtime_checkable
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 import numpy as np
 import torch
+
+from .enums import Hemisphere
+
+if TYPE_CHECKING:
+    from .complex_datatypes import DataSpace
+
+
+@runtime_checkable
+class SupportsDataContext(Protocol):
+    """Can be used by `DataContext.from_data_module` to build a `DataContext`."""
+
+    @property
+    def hemisphere(self) -> Hemisphere: ...
+
+    @property
+    def input_spaces(self) -> Sequence["DataSpace"]: ...
+
+    @property
+    def latitudes(self) -> dict[str, list[float]]: ...
+
+    @property
+    def longitudes(self) -> dict[str, list[float]]: ...
+
+    @property
+    def mask_directory(self) -> Path: ...
+
+    @property
+    def n_forecast_steps(self) -> int: ...
+
+    @property
+    def n_history_steps(self) -> int: ...
+
+    @property
+    def output_space(self) -> "DataSpace": ...
+
+    @property
+    def target_variable_indices(self) -> list[int]: ...
+
+    @property
+    def target_variables(self) -> list[str]: ...
 
 
 @runtime_checkable

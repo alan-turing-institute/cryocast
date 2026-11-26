@@ -17,7 +17,14 @@ from cryocast.model_service import ModelService
 from cryocast.model_service.checkpoints import CheckpointFile
 from cryocast.models import EncodeProcessDecode
 from cryocast.models.multistage import DecoderStage, EncoderStage, ProcessorStage
-from cryocast.types import DataSpace, RolloutSpace, RolloutStrategy, SkipAnchorType
+from cryocast.types import (
+    DataContext,
+    DataSpace,
+    RolloutSpace,
+    RolloutStrategy,
+    SkipAnchorType,
+    TrainingContext,
+)
 
 MAE_METRIC_CFG = {"name": "mae", "_target_": "cryocast.metrics.MAEPerForecastDay"}
 
@@ -100,40 +107,49 @@ def _build_stages(
             "loss": {"_target_": "torch.nn.MSELoss"},
         }
     )
+    data_context = DataContext(
+        hemisphere="north",
+        input_spaces=[DataSpace.from_dict(space)],
+        output_space=DataSpace.from_dict(space),
+        n_history_steps=2,
+        n_forecast_steps=2,
+        target_variable_indices=[0],
+        mask_dir=str(mask_dir),
+    )
+    training_context = TrainingContext(
+        loss={"_target_": "torch.nn.MSELoss"},
+        lr_scheduler={},
+        metrics=[],
+        optimizer={"_target_": "torch.optim.Adam", "lr": 1e-3},
+        scheduler={},
+    )
     model = EncodeProcessDecode(
+        **data_context.to_kwargs(),
+        **training_context.to_kwargs(),
         encoders=DictConfig({"latent_space": [16, 16], "sic": encoder}),
         processor=processor,
         decoder=decoder,
-        target_variable_indices=[0],
-        hemisphere="north",
-        input_spaces=[space],
-        output_space=space,
-        mask_dir=str(mask_dir),
-        n_history_steps=2,
-        n_forecast_steps=2,
         name="finetune-handover",
-        metrics=[],
-        loss=DictConfig({"_target_": "torch.nn.MSELoss"}),
-        optimizer=DictConfig({"_target_": "torch.optim.Adam", "lr": 1e-3}),
-        scheduler=DictConfig({}),
-        lr_scheduler=DictConfig({}),
     )
     input_stage = EncoderStage.from_template(
+        data_context=data_context,
+        training_context=training_context,
         channel_names=["sic"],
         data_space_in=model.input_spaces[0],
-        dataset="sic",
         decoder=decoder,
         encoder=encoder,
-        template=model,
+        latent_space=model.encoders[0].data_space_out.shape,
     )
     decoder_stage = DecoderStage.from_template(
+        data_context=data_context,
+        training_context=training_context,
         decoder=decoder,
         encoders=[input_stage],
-        output_space=model.output_space,
         target_dataset_name="sic",
-        target_variable_indices=[0],
     )
     processor_stage = ProcessorStage.from_template(
+        data_context=data_context,
+        training_context=training_context,
         processor=processor,
         decoder_model=decoder_stage,
         rollout_strategy=model.rollout_strategy,
@@ -206,9 +222,9 @@ class TestModelService:
         assert kwargs["n_forecast_steps"] == 2
         assert kwargs["n_history_steps"] == 3
         assert kwargs["metrics"] == cfg_model_service["reporting"]["metrics"]
-        assert kwargs["optimizer"] is cfg_model_service["train"]["optimizer"]
-        assert kwargs["scheduler"] is cfg_model_service["train"]["scheduler"]
-        assert kwargs["lr_scheduler"] is cfg_model_service["train"]["lr_scheduler"]
+        assert kwargs["optimizer"] == cfg_model_service["train"]["optimizer"]
+        assert kwargs["scheduler"] == cfg_model_service["train"]["scheduler"]
+        assert kwargs["lr_scheduler"] == cfg_model_service["train"]["lr_scheduler"]
         assert kwargs["_recursive_"] is False
         assert kwargs["_convert_"] == "object"
 
@@ -1037,6 +1053,11 @@ class TestModelService:
         checkpoint_file = CheckpointFile(path)
 
         with pytest.MonkeyPatch.context() as mp:
+            data_context, training_context = object(), object()
+            mp.setattr(ModelService, "data_context", property(lambda _: data_context))
+            mp.setattr(
+                ModelService, "training_context", property(lambda _: training_context)
+            )
             mock_from_template = MagicMock(return_value=decoder_model)
             mp.setattr(DecoderStage, "from_template", mock_from_template)
             mp.setattr(service, "_fit", MagicMock(return_value=trainer))
@@ -1054,13 +1075,12 @@ class TestModelService:
             )
 
         mock_from_template.assert_called_once_with(
+            data_context=data_context,
+            training_context=training_context,
             decoder=service.config_["model"]["decoder"],
             finaliser=None,
             encoders=encoder_models,
-            output_space=service.data_module_.output_space,
             target_dataset_name="target",
-            target_variable_indices=[0],
-            mask_dir=str(tmp_path),
         )
         decoder_model.load_state_dict.assert_called_once_with("decoder_state")
         assert result is decoder_model
@@ -1120,7 +1140,9 @@ class TestModelService:
         """Train a fresh encoder while reusing an existing checkpoint for another."""
         service = ModelService.__new__(ModelService)
         encoder_era5 = SimpleNamespace(
-            name="era5", data_space_in=DataSpace(3, "era5", (10, 10))
+            name="era5",
+            data_space_in=DataSpace(3, "era5", (10, 10)),
+            data_space_out=DataSpace(4, "latent", (5, 5)),
         )
         encoder_sic = SimpleNamespace(name="sic")
         service.model_ = MagicMock(spec=EncodeProcessDecode)
@@ -1157,6 +1179,11 @@ class TestModelService:
         era5_checkpoint_file = CheckpointFile(era5_path)
 
         with pytest.MonkeyPatch.context() as mp:
+            data_context, training_context = object(), object()
+            mp.setattr(ModelService, "data_context", property(lambda _: data_context))
+            mp.setattr(
+                ModelService, "training_context", property(lambda _: training_context)
+            )
             mock_from_template = MagicMock(return_value=trained_encoder_model)
             mock_load_from_checkpoint = MagicMock(return_value=loaded_sic_model)
             mp.setattr(EncoderStage, "from_template", mock_from_template)
@@ -1177,12 +1204,13 @@ class TestModelService:
 
         assert result == [trained_encoder_model, loaded_sic_model]
         mock_from_template.assert_called_once_with(
+            data_context=data_context,
+            training_context=training_context,
             channel_names=["t2m"],
             data_space_in=encoder_era5.data_space_in,
-            dataset="era5",
             decoder=service.config_["model"]["decoder"],
             encoder=service.config_["model"]["encoders"]["era5"],
-            template=service.model_,
+            latent_space=(5, 5),
         )
         trained_encoder_model.load_state_dict.assert_called_once_with("era5_state")
 
@@ -1198,7 +1226,9 @@ class TestModelService:
         """Parameter-free encoders are returned untrained rather than fitted."""
         service = ModelService.__new__(ModelService)
         encoder_era5 = SimpleNamespace(
-            name="era5", data_space_in=DataSpace(3, "era5", (10, 10))
+            name="era5",
+            data_space_in=DataSpace(3, "era5", (10, 10)),
+            data_space_out=DataSpace(4, "latent", (5, 5)),
         )
         encoder_sic = SimpleNamespace(
             name="sic", data_space_in=DataSpace(1, "sic", (10, 10))
@@ -1224,6 +1254,11 @@ class TestModelService:
             encoder_model.parameters.return_value = [frozen]
 
         with pytest.MonkeyPatch.context() as mp:
+            data_context, training_context = object(), object()
+            mp.setattr(ModelService, "data_context", property(lambda _: data_context))
+            mp.setattr(
+                ModelService, "training_context", property(lambda _: training_context)
+            )
             mp.setattr(
                 EncoderStage, "from_template", MagicMock(side_effect=encoder_models)
             )
@@ -1389,6 +1424,11 @@ class TestModelService:
         checkpoint_file = CheckpointFile(path)
 
         with pytest.MonkeyPatch.context() as mp:
+            data_context, training_context = object(), object()
+            mp.setattr(ModelService, "data_context", property(lambda _: data_context))
+            mp.setattr(
+                ModelService, "training_context", property(lambda _: training_context)
+            )
             mock_from_template = MagicMock(return_value=processor_model)
             mp.setattr(ProcessorStage, "from_template", mock_from_template)
             mp.setattr(service, "_fit", MagicMock(return_value=trainer))
@@ -1406,10 +1446,11 @@ class TestModelService:
             )
 
         mock_from_template.assert_called_once_with(
+            data_context=data_context,
+            training_context=training_context,
             processor=service.config_["model"]["processor"],
             decoder_model=decoder_model,
             rollout_strategy=service.model_.rollout_strategy,
-            mask_dir=str(tmp_path),
         )
         processor_model.load_state_dict.assert_called_once_with("processor_state")
         assert result is processor_model

@@ -25,6 +25,7 @@ from cryocast.compatibility.torch import (
 from cryocast.data import CommonDataModule
 from cryocast.models import BaseModel, EncodeProcessDecode
 from cryocast.models.multistage import DecoderStage, EncoderStage, ProcessorStage
+from cryocast.types import DataContext, TrainingContext
 from cryocast.utils import get_device_name, get_timestamp, get_wandb_run
 
 from .checkpoints import CheckpointFile
@@ -86,21 +87,8 @@ class ModelService:
         log.info("Building a new '%s' model...", builder.config["model"]["_target_"])
         builder.model_ = hydra.utils.instantiate(
             config["model"],
-            channel_names=builder.data_module.target_variables,
-            hemisphere=builder.data_module.hemisphere,
-            input_spaces=[s.to_dict() for s in builder.data_module.input_spaces],
-            latitudes_fn=lambda: builder.data_module.latitudes,
-            longitudes_fn=lambda: builder.data_module.longitudes,
-            loss=config["loss"],
-            lr_scheduler=config["train"]["lr_scheduler"],
-            mask_dir=str(builder.data_module.mask_directory),
-            metrics=config["reporting"]["metrics"],
-            n_forecast_steps=builder.data_module.n_forecast_steps,
-            n_history_steps=builder.data_module.n_history_steps,
-            optimizer=config["train"]["optimizer"],
-            output_space=builder.data_module.output_space.to_dict(),
-            scheduler=config["train"]["scheduler"],
-            target_variable_indices=builder.data_module.target_variable_indices,
+            **builder.data_context.to_kwargs(),
+            **builder.training_context.to_kwargs(),
             _convert_="object",
             _recursive_=False,
         )
@@ -219,6 +207,16 @@ class ModelService:
             msg = "Model has not been initialised."
             raise AttributeError(msg)
         return self.model_
+
+    @property
+    def data_context(self) -> DataContext:
+        """Get the model arguments that come from the data."""
+        return DataContext.from_data_module(self.data_module)
+
+    @property
+    def training_context(self) -> TrainingContext:
+        """Get the optimizer, scheduler, loss and metric configs from the config."""
+        return TrainingContext.from_config(self.config)
 
     def _fit(
         self,
@@ -625,13 +623,12 @@ class ModelService:
             )
 
         decoder_model = DecoderStage.from_template(
+            data_context=self.data_context,
+            training_context=self.training_context,
             decoder=self.config["model"]["decoder"],
             finaliser=self.config["model"].get("finaliser"),
             encoders=encoder_models,
-            output_space=self.data_module.output_space,
             target_dataset_name=self.data_module.target_group_name,
-            target_variable_indices=self.data_module.target_variable_indices,
-            mask_dir=str(self.data_module.mask_directory),
         )
         log.info(
             "Training decoder: latent %s -> output %s",
@@ -653,6 +650,9 @@ class ModelService:
                 "train_stage_encoders is only supported for EncodeProcessDecode models."
             )
             raise TypeError(msg)
+        context = self.data_context
+        training = self.training_context
+        latent_space = self.model.encoders[0].data_space_out.shape
         encoder_models = []
         for encoder in self.model.encoders:
             channel_names = self.data_module.datasets[encoder.name].variable_names
@@ -679,12 +679,13 @@ class ModelService:
                 continue
 
             encoder_model = EncoderStage.from_template(
+                data_context=context,
+                training_context=training,
                 channel_names=channel_names,
                 data_space_in=encoder.data_space_in,
-                dataset=encoder.name,
                 decoder=self.config["model"]["decoder"],
                 encoder=self.config["model"]["encoders"][encoder.name],
-                template=self.model,
+                latent_space=latent_space,
             )
             log.info(
                 "Training encoder-%s: input %s -> latent %s",
@@ -758,10 +759,11 @@ class ModelService:
                 processor=self.config["model"]["processor"],
             )
         processor_model = ProcessorStage.from_template(
+            data_context=self.data_context,
+            training_context=self.training_context,
             processor=self.config["model"]["processor"],
             decoder_model=decoder_model,
             rollout_strategy=cast("EncodeProcessDecode", self.model).rollout_strategy,
-            mask_dir=str(self.data_module.mask_directory),
         )
         log.info(
             "Training processor: history (%d, %d, %d, %d) -> forecast (%d, %d, %d, %d)",
