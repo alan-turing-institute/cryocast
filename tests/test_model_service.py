@@ -152,9 +152,15 @@ def _build_stages(service: ModelService) -> dict[str, BaseModel]:
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(service, "_fit_stage", record)
         model = cast("EncodeProcessDecode", service.model)
-        service._train_stage_encoders(model, train_cfg=DictConfig({}))
-        service._train_stage_decoder(model, train_cfg=DictConfig({}))
-        service._train_stage_processor(model, train_cfg=DictConfig({}))
+        service._train_stage_encoders(
+            model, train_cfg=DictConfig({}), checkpoint_dir=None
+        )
+        service._train_stage_decoder(
+            model, train_cfg=DictConfig({}), checkpoint_dir=None
+        )
+        service._train_stage_processor(
+            model, train_cfg=DictConfig({}), checkpoint_dir=None
+        )
     return stages
 
 
@@ -1083,29 +1089,6 @@ class TestModelService:
                 if key.startswith("decoder.")
             },
         )
-
-    def test_train_stage_encoders_skips_encoders_without_trainable_parameters(
-        self, tmp_path: Path
-    ) -> None:
-        """Stages without trainable parameters are not fitted."""
-        service = _build_multistage_service(tmp_path)
-        encoder_model = MagicMock()
-        encoder_model.parameters.return_value = [
-            torch.nn.Parameter(torch.ones(1), requires_grad=False)
-        ]
-
-        with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(
-                "cryocast.model_service.model_service.EncoderStage",
-                MagicMock(return_value=encoder_model),
-            )
-            mock_fit_stage = MagicMock()
-            mp.setattr(service, "_fit_stage", mock_fit_stage)
-            service._train_stage_encoders(
-                cast("EncodeProcessDecode", service.model), train_cfg=DictConfig({})
-            )
-
-        mock_fit_stage.assert_not_called()
 
     def test_train_stage_finetune_unfreezes_the_model_and_fits(
         self, tmp_path: Path

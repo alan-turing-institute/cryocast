@@ -349,7 +349,7 @@ class ModelService:
         model: EncodeProcessDecode,
         *,
         train_cfg: DictConfig,
-        checkpoint_dir: Path | None = None,
+        checkpoint_dir: Path | None,
     ) -> None:
         """Train the decoder of the model on the combined latent space of its frozen encoders."""
         decoder_model = DecoderStage(
@@ -374,7 +374,7 @@ class ModelService:
         model: EncodeProcessDecode,
         *,
         train_cfg: DictConfig,
-        checkpoint_dir: Path | None = None,
+        checkpoint_dir: Path | None,
     ) -> None:
         """Train each encoder of the model separately with a disposable decoder."""
         data_context = self.data_context
@@ -391,14 +391,6 @@ class ModelService:
                 encoder=encoder,
                 name=f"{encoder.name}_encoder".replace("-", "_"),
             )
-            # Completely linear encoders are parameter-free. Attempting to train them in
-            # isolation will cause the optimizer to throw an empty parameter list error.
-            if not any(p.requires_grad for p in encoder_model.parameters()):
-                log.info(
-                    "Skipping training for encoder '%s' as it has no trainable parameters.",
-                    encoder.name,
-                )
-                continue
             log.info(
                 "Training encoder-%s: input %s -> latent %s",
                 encoder.name,
@@ -426,7 +418,7 @@ class ModelService:
         model: EncodeProcessDecode,
         *,
         train_cfg: DictConfig,
-        checkpoint_dir: Path | None = None,
+        checkpoint_dir: Path | None,
     ) -> None:
         """Train the processor of the model with frozen encoders and decoder.
 
