@@ -2,6 +2,7 @@ from collections.abc import Callable
 from functools import cached_property
 
 import torch
+from typing_extensions import override
 
 from cryocast.models.common import Freezable
 from cryocast.types import DataSpace, TensorNCHW, TensorNTCHW
@@ -46,6 +47,7 @@ class BaseEncoder(Freezable):
     def longitudes(self) -> dict[str, list[float]]:
         return {} if not self.longitudes_fn else self.longitudes_fn()
 
+    @override
     def forward(self, x: TensorNCHW) -> TensorNCHW:
         """Forward step: encode input space into latent space for a single timestep.
 

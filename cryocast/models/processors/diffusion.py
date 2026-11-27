@@ -47,6 +47,7 @@ from typing import Any
 import torch
 from omegaconf import DictConfig
 from torch import nn
+from typing_extensions import override
 
 from cryocast.losses import LeadTimeWeightedLoss, build_loss
 from cryocast.models.diffusion import (
@@ -510,6 +511,7 @@ class DiffusionProcessor(BaseProcessor):
 
         return y.reshape(b, self.n_forecast_steps, self.c_combined, h, w)
 
+    @override
     def rollout(
         self,
         x: TensorNTCHW,

@@ -2,6 +2,7 @@ import logging
 from typing import Any
 
 from torch import nn
+from typing_extensions import override
 
 from cryocast.models.common import ConvBlockDownsample, ResizingInterpolation
 from cryocast.types import DataSpace, TensorNCHW
@@ -84,6 +85,7 @@ class CNNEncoder(BaseEncoder):
         # Combine the layers sequentially
         self.model = nn.Sequential(*layers)
 
+    @override
     def forward(self, x: TensorNCHW) -> TensorNCHW:
         """Forward step: encode input space into latent space with a CNN.
 

@@ -1,4 +1,5 @@
 from torch import Tensor, cat, nn
+from typing_extensions import override
 
 from cryocast.types import SkipConnectionType
 
@@ -45,6 +46,7 @@ class SkipConnection(nn.Module):
                 norm_type="groupnorm",
             )
 
+    @override
     def forward(self, main: Tensor, skip: Tensor) -> Tensor:
         """Apply a skip connection to the input tensor `main` using the `skip` tensor."""
         # A simple additive skip connection, treating `main` as the residual

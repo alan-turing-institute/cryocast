@@ -2,6 +2,7 @@ import math
 
 import torch
 from torch import nn
+from typing_extensions import override
 
 from cryocast.types import TensorNCHW
 
@@ -31,6 +32,7 @@ class ExponentialRelaxation(nn.Module):
         self.tau = float(tau)
         self.rate = 1.0 - math.exp(-1.0 / self.tau)
 
+    @override
     def forward(self, x: TensorNCHW, equilibrium: TensorNCHW) -> TensorNCHW:
         """Move one step towards the equilibrium state.
 

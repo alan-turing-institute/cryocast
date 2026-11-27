@@ -186,8 +186,9 @@ class ModelService:
         """Get the optimizer, scheduler, loss and metric configs from the config."""
         return TrainingContext.from_config(self.config)
 
+    @staticmethod
     def _find_stage_checkpoint(
-        self, stage: TrainingStage, checkpoint_dir: Path | None
+        stage: TrainingStage, checkpoint_dir: Path | None
     ) -> CheckpointFile | None:
         """Return the latest checkpoint of a resumable stage, if there is one."""
         if not stage.resumable or checkpoint_dir is None:

@@ -1,4 +1,5 @@
 from torch import Tensor, nn
+from typing_extensions import override
 
 from .activations import ACTIVATION_FROM_NAME
 
@@ -31,5 +32,6 @@ class TimeEmbed(nn.Module):
             nn.Linear(dim * 4, dim),
         )
 
+    @override
     def forward(self, x: Tensor) -> Tensor:
         return self.model(x)

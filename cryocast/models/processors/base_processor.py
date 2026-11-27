@@ -2,6 +2,7 @@ from collections import deque
 from collections.abc import Iterable
 
 from torch import cat, nn, stack
+from typing_extensions import override
 
 from cryocast.types import DataSpace, ProcessorOutput, TensorNCHW, TensorNTCHW
 
@@ -40,6 +41,7 @@ class BaseProcessor(nn.Module):
         self.n_forecast_steps = n_forecast_steps
         self.n_history_steps = n_history_steps
 
+    @override
     def forward(self, x: TensorNCHW) -> TensorNCHW:
         """Forward step: predict the next timestep from a window of history/forecast timesteps.
 

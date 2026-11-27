@@ -129,6 +129,7 @@ class EncoderCollection(Freezable):
             encoder.freeze()
         return super().freeze()
 
+    @override
     def forward(self, inputs: Mapping[str, TensorNTCHW]) -> TensorNTCHW:
         """Encode all inputs into latent space, concatenating on the channel dimension.
 

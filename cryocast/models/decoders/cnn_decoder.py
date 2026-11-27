@@ -3,6 +3,7 @@ from typing import Any
 
 import torch
 from torch import nn
+from typing_extensions import override
 
 from cryocast.models.common import ConvBlockUpsample, ResizingInterpolation
 from cryocast.types import TensorNCHW
@@ -152,6 +153,7 @@ class CNNDecoder(BaseDecoder):
                 msg = "zero_init_output needs the final decoder layer to be a Conv2d."
                 raise ValueError(msg)
 
+    @override
     def forward(self, x: TensorNCHW) -> TensorNCHW:
         """Forward step: decode latent space into output space with a CNN.
 

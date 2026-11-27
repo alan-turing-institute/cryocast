@@ -1,6 +1,7 @@
 from typing import TYPE_CHECKING
 
 from torch import nn
+from typing_extensions import override
 
 from cryocast.types import RangeRestriction, TensorNCHW
 
@@ -28,6 +29,7 @@ class RestrictRange(nn.Module):
         except KeyError:
             self.restrict_fn = lambda x: x
 
+    @override
     def forward(self, x: TensorNCHW) -> TensorNCHW:
         """Apply the restriction function to the input tensor."""
         return self.restrict_fn(x)

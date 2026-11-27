@@ -4,6 +4,7 @@ from typing import Literal
 
 import torch
 from torch import Tensor, nn
+from typing_extensions import override
 
 
 class LiteMLA(nn.Module):
@@ -94,6 +95,7 @@ class LiteMLA(nn.Module):
         denominator = torch.einsum("bhdn,bhd->bhn", q, k_norm).unsqueeze(2) + self.eps
         return (numerator / denominator).reshape(n, self.heads * self.head_dim, h, w)
 
+    @override
     def forward(self, x: Tensor) -> Tensor:
         """Apply multi-scale ReLU linear attention to x."""
         qkv = self.qkv(x)

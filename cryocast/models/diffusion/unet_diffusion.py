@@ -12,6 +12,7 @@ import math
 
 import torch
 from torch import nn
+from typing_extensions import override
 
 from cryocast.models.common import (
     CommonConvBlock,
@@ -181,6 +182,7 @@ class UNetDiffusion(nn.Module):
             channels[0], output_channels, kernel_size=1, padding="same"
         )
 
+    @override
     def forward(
         self,
         noise: torch.Tensor,
@@ -241,8 +243,9 @@ class UNetDiffusion(nn.Module):
 
         return self.final_layer(up9)  # [b, c_out, h, w]
 
+    @staticmethod
     def _timestep_embedding(
-        self, timesteps: torch.Tensor, dim: int = 256, max_period: int = 10000
+        timesteps: torch.Tensor, dim: int = 256, max_period: int = 10000
     ) -> torch.Tensor:
         """Converts timestep integers into sinusoidal positional embeddings.
 
@@ -272,7 +275,8 @@ class UNetDiffusion(nn.Module):
 
         return embedding
 
-    def _add_time_embedding(self, x: TensorNCHW, t: torch.Tensor) -> TensorNCHW:
+    @staticmethod
+    def _add_time_embedding(x: TensorNCHW, t: torch.Tensor) -> TensorNCHW:
         """Concatenates time embedding across spatial dimensions.
 
         Args:

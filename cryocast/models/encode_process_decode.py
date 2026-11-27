@@ -446,6 +446,7 @@ class EncodeProcessDecode(BaseModel):
 
         return torch.stack(outputs, dim=1)
 
+    @override
     def forward(self, inputs: dict[str, TensorNTCHW]) -> TensorNTCHW:
         """Forward step of the model (used for inference).
 

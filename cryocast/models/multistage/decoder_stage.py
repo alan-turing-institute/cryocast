@@ -1,6 +1,8 @@
 import logging
 from typing import TYPE_CHECKING, Any, ClassVar
 
+from typing_extensions import override
+
 from cryocast.losses import LeadTimeWeightedLoss
 from cryocast.models import BaseModel
 from cryocast.types import TensorNTCHW
@@ -63,6 +65,7 @@ class DecoderStage(BaseModel):
         self.decoder = decoder.unfreeze()
         self.finaliser = finaliser.unfreeze()
 
+    @override
     def forward(self, inputs: dict[str, TensorNTCHW]) -> TensorNTCHW:
         """Forward step of the model.
 
@@ -74,6 +77,7 @@ class DecoderStage(BaseModel):
         raw = self.decoder(self.encoders(inputs).squeeze(1))
         return self.finaliser(raw, anchor=inputs["persistence"].squeeze(1)).unsqueeze(1)
 
+    @override
     def process_batch(
         self,
         batch: dict[str, TensorNTCHW],
