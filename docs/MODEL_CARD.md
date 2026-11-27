@@ -47,7 +47,7 @@ The Alan Turing Institute. (2026). CryoCast [Source code]. Github. https://githu
 ## Model/System Details
 
 ### Description
-CryoCast is a multimodal forecasting system for Arctic and Antarctic sea ice, developed at the Alan Turing Institute. CryoCast integrates satellite imagery, reanalysis data, and point-based data (in-situ sensor data) to deliver reliable probabilistic predictions across short-term timescales. It is built around an encode-process-decode architecture, where dataset-specific encoders project each input into a shared latent space, a central processor operates on the combined representation, and output-specific decoders map back to the target resolution. This design makes it easy to add new input sources or prediction targets without restructuring the whole model. The codebase supports several model configurations, including a lightweight default setup suitable for quick tests, a CNN-based encoder-decoder variant wrapping a UNet processor, a vision transformer, a diffusion model variant and a Persistence baseline for benchmarking.
+CryoCast is a multimodal forecasting system for Arctic and Antarctic sea ice, developed at the Alan Turing Institute. CryoCast integrates satellite imagery, reanalysis data, and point-based data (in-situ sensor data) to deliver reliable probabilistic predictions across short-term timescales. It is built around an encode-process-decode architecture, where dataset-specific encoders project each input into a shared latent space, a central processor operates on the combined representation, and output-specific decoders map back to the target resolution. This design makes it easy to add new input sources or prediction targets without restructuring the whole model. The codebase supports several model configurations, including a lightweight default setup suitable for quick tests, a CNN-based encoder-decoder variant wrapping a UNet processor, a vision transformer, diffusion model variants, and Persistence and Climatology baselines for benchmarking.
 
 ### Intended Uses
 This model is intended for research and exploratory inference using historical or real-time climate and observational inputs to generate sea ice concentration forecasts. Model performance is evaluated across multiple forecast lead times, with training focused on short-range horizons. Training, fine-tuning, and evaluation are all supported through the provided pipeline. Typical direct uses include benchmarking against persistence and dynamical model baselines, sensitivity experiments such as varying input variables or data sources, and case-study analysis of notable sea ice events.
@@ -63,7 +63,7 @@ This stage of the codebase is not intended for operational forecasting, safety-c
 Global (Arctic and Antarctic)
 
 ### Temporal / Seasonal Domain
-Currently dependent on OSI-SAF SSMIS sensor, available 1978–2025.
+Currently dependent on the OSI-SAF sea ice concentration product, available 1978–2025.
 
 ###  Approaches to Uncertainty & Variability
 Currently no default uncertainty quantification. The DDPM architecture supports epistemic uncertainty estimation through multiple sampling runs, producing a spread of plausible SIC forecasts rather than a single deterministic prediction.
@@ -81,13 +81,13 @@ _tbd input data table_
 SIC in % covered by ice per grid cell, with 0% being open water and 100% being full ice cover
 
 ### Output Information
-Currently numpy arrays but output is never saved (only used for evaluation).
+SIC fields. `cryocast evaluate --save-predictions` writes the predictions for the test period to a NetCDF file.
 
 ## Evaluation Details
 
 ### Evaluation Statement
-- Evaluation metrics: `sieerror (mean)`, `rmse (mean)`, `mae (mean)`, threshold of 15% sea ice for ice edge
-- Model comparison: simple UNet, persistence
+- Evaluation metrics: signed `sieerror`, `iiee`, `rmse` and `mae` (means over lead times), with a threshold of 15% sea ice for the ice edge
+- Model comparison: simple UNet, persistence, climatology
 - key findings: tbd
 
 ### Rationale for Current TRL

@@ -1,28 +1,43 @@
 # Add a processor
 
-A processor sits between the encoders and decoder in the encode-process-decode pipeline.
-It receives the concatenated latent representations of all inputs and produces a latent forecast.
+A processor is between the encoders and the decoder in an `EncodeProcessDecode` model.
+It gets the combined latent representation of all inputs and makes a latent forecast.
+For the full pipeline, see [Add a model](add-a-model.md).
 
 ## The processor interface
 
-All CryoCast processors extend `BaseProcessor` from `cryocast.models.processors`.
-They operate on tensors in `NTCHW` format, taking in a tensor with a number of history steps and returning a tensor with a number of forecast steps.
-For example, with 3 history steps, and 4 forecast steps, a processor will convert a tensor of shape `(N, 3, C, H, W)` to `(N, 4, C, H, W)`
+All processors are subclasses of `BaseProcessor` from `cryocast.models.processors`.
+The model gives these keyword arguments to the constructor. Pass them to `super().__init__()`:
 
-The base class exposes two entry points, and you only need to implement one:
+| Argument | Content |
+|----------|---------|
+| `data_space` | The combined latent space. `data_space.channels` is the number of latent channels `C`. |
+| `n_history_steps` | The number of history steps |
+| `n_forecast_steps` | The number of forecast steps |
 
-| Method | Signature | When to override |
-|--------|-----------|-----------------|
-| `forward` | `(x: TensorNCHW) -> TensorNCHW` | Stateless single-timestep transforms |
-| `rollout` | `(x: TensorNTCHW, y: TensorNTCHW \| None) -> ProcessorOutput` | Any model that needs access to the full temporal history, or that behaves differently during training vs. inference |
+A processor changes `(N, n_history_steps, C, H, W)` to `(N, n_forecast_steps, C, H, W)`.
+Implement one of these two methods:
 
-The default `rollout` implementation calls `forward` once per forecast step, passing each prediction back as the next input.
-If your architecture works on one timestep at a time and uses the same logic during training and inference, only overriding `forward` is sufficient.
+| Method | Signature | When to implement it |
+|--------|-----------|----------------------|
+| `forward` | `(x: TensorNCHW) -> TensorNCHW` | The processor predicts one step at a time, with the same logic in training and inference. |
+| `rollout` | `(x: TensorNTCHW, y: TensorNTCHW \| None = None) -> ProcessorOutput` | The processor needs the full time dimension, or it does different operations in training and inference. |
 
-## Simple processor: override `forward`
+The default `rollout` keeps a window of the `n_history_steps` most recent steps.
+For each forecast step, it joins the window on the channel dimension and calls `forward`.
+Then it adds the prediction to the window and removes the oldest step.
+Thus `forward` gets `(N, n_history_steps * C, H, W)` and must return `(N, C, H, W)`.
+
+A [physical rollout](../user-guide/forecast-rollout.md) calls `forward` directly.
+If you implement only `rollout`, you cannot use a physical rollout.
+
+## Implement `forward`
 
 ```python
 from typing import Any
+
+from typing_extensions import override
+
 from cryocast.models.processors import BaseProcessor
 from cryocast.types import TensorNCHW
 
@@ -30,49 +45,38 @@ from cryocast.types import TensorNCHW
 class MyProcessor(BaseProcessor):
     def __init__(self, *, hidden_dim: int = 128, **kwargs: Any) -> None:
         super().__init__(**kwargs)
-        in_channels = self.data_space.channels
+        in_channels = self.data_space.channels * self.n_history_steps
+        out_channels = self.data_space.channels
         self.model = ...  # your nn.Module here
 
+    @override
     def forward(self, x: TensorNCHW) -> TensorNCHW:
         return self.model(x)
 ```
 
-This model can be trained in either single-stage or multistage mode.
+You can train this processor in single-stage or multistage mode.
 
+## Implement `rollout`
 
-## Training vs. inference: override `rollout`
-
-Some processors do different operations during training and during inference.
-A diffusion model is an example of this type of processor.
-During training, it adds noise to the ground truth and predicts that noise.
+Some processors do different operations in training and in inference.
+For example, a diffusion processor adds noise to the target during training and predicts that noise.
 During inference, it starts from random noise and removes the noise step by step.
 
-These processors can be trained in single-stage or multistage mode.
-In single-stage training, the reconstruction loss and the prediction loss train the encoders and the decoder together with the processor.
-You must enable at least one of them, see [Loss in latent space](#loss-in-latent-space).
-In multistage training, CryoCast trains the encoders and the decoder before the processor.
-CryoCast then trains the processor on a fixed latent space.
+`rollout` gets two tensors:
 
-The `rollout` method gets two tensors:
+- `x` contains the encoded inputs for the history steps, with the shape `(N, n_history_steps, C, H, W)`.
+- `y` contains the encoded inputs for the forecast steps, with the shape `(N, n_forecast_steps, C, H, W)`.
 
-- `x` contains the encoded inputs for the history steps. Its shape is `(N, T_history, C, H, W)`.
-- `y` contains the encoded inputs for the forecast steps. Its shape is `(N, T_forecast, C, H, W)`.
-
-`x` and `y` are in the same latent space.
-They have the same channels `C`, in the same sequence.
+`x` and `y` are in the same latent space, with the same channels in the same sequence.
 `y` contains all the input groups, not only the target group.
-Thus, the processor does not have to find the target channels in the latent space.
 
-The value of `y` tells the processor which step is in progress:
-
-- If `y` is a tensor, the step is **training**.
-- If `y` is `None`, the step is **inference**.
-
-The model gives `y` to `rollout` only if the processor sets `computes_loss_in_latent_space=True`.
-For all other processors, `y` is always `None`.
+The model gives `y` only during training, and only if the processor sets `computes_loss_in_latent_space=True`.
+In all other cases, `y` is `None`.
 
 ```python
 from typing import Any
+
+from typing_extensions import override
 
 from cryocast.models.processors import BaseProcessor
 from cryocast.types import ProcessorOutput, TensorNTCHW
@@ -82,134 +86,116 @@ class MyDiffusionProcessor(BaseProcessor):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(computes_loss_in_latent_space=True, **kwargs)
 
+    @override
     def rollout(self, x: TensorNTCHW, y: TensorNTCHW | None = None) -> ProcessorOutput:
-        # x: (N, T_history, C, H, W) - encoded inputs for the history steps
-        # y: (N, T_forecast, C, H, W) - encoded inputs for the forecast steps
         if y is not None:
-            # Training: calculate a custom loss and return it with the prediction.
+            # Training: return the prediction and the latent loss
             prediction, loss = self._training(x, y)
             return ProcessorOutput(prediction=prediction, loss=loss)
-        # Inference: no loss is necessary.
+        # Inference: return the prediction only
         return ProcessorOutput(prediction=self._inference(x))
 ```
+
+`ProcessorOutput` has three fields:
+
+| Field | Content |
+|-------|---------|
+| `prediction` | The latent forecast. During training, it can have from 1 to `n_forecast_steps` steps. |
+| `loss` | The latent loss. Set it during training if `computes_loss_in_latent_space=True`. |
+| `sample_mask` | Optional. A boolean mask with shape `(N,)` that selects the samples for the prediction loss. `None` selects all samples. |
 
 ### Loss in latent space
 
 By default, the model decodes the prediction from `rollout` and calculates the loss against the target.
-The model ignores the `loss` field of `ProcessorOutput`.
+The model then ignores the `loss` field.
 
-To use your own loss, give `computes_loss_in_latent_space=True` to `BaseProcessor.__init__`.
-During training, `rollout` must then set `loss` on the `ProcessorOutput` that it returns.
-If `loss` is `None`, the model raises a `ValueError`.
-The model uses this loss for the backward pass.
-It decodes the prediction under `torch.no_grad()`.
-Thus, the decoder makes output for the metrics and the callbacks, but this output does not change the gradients.
+If the processor sets `computes_loss_in_latent_space=True`, the model uses a `LatentObjective`:
 
-CryoCast also does these steps automatically:
+1. The data module loads each input group for the forecast steps, with one `future_<input>` key for each group.
+2. The model encodes these inputs, detaches them, and gives them to `rollout` as `y`.
+3. The model uses the `loss` from `rollout` for the backward pass. If `loss` is `None`, the model raises a `ValueError`.
+4. The model decodes the prediction under `torch.no_grad()` for the metrics and the callbacks.
 
-1. The data module loads each input group for the forecast steps.
-   Each batch gets one `future_<input>` key for each input group.
-2. The model encodes these inputs and gives the result to `rollout` as `y`.
-   The model detaches `y` from the computation graph. Thus, the loss cannot change its own target.
-3. If the weight `loss_weights.reconstruction` is greater than `0` (default `0`), the model decodes the encoded inputs and compares them to the target.
-   This reconstruction loss trains the encoders and the decoder, because the latent loss does not go through the decoder.
-   The model adds it to the latent loss, with the weight `loss_weights.reconstruction`.
-   The model logs the two parts as `train_latent_loss` and `train_reconstruction_loss`.
-
-You do not set a configuration key for steps 1 and 2.
-To enable the reconstruction loss, set its weight at the top level of the model config:
-
-```yaml
-loss_weights:
-  reconstruction: 0.5
-```
-
-The weight must not be negative.
-If the weight is `0`, the model does not calculate the reconstruction loss.
-If the weight is `0` and the encoders or the decoder are trainable, the model logs a warning.
-Without the reconstruction loss, the latent space can drift away from what the decoder expects.
-
-### Prediction loss
-
-During training, the `prediction` from `rollout` can have gradients back to the processor.
-For example, a diffusion processor returns its estimate of the clean latent x_0.
-The prediction can also have fewer forecast steps than `n_forecast_steps`.
-For example, an autoregressive diffusion processor predicts only the first forecast step.
-The processor can also set `sample_mask` on the `ProcessorOutput`.
-This is a boolean mask with one value for each sample.
-For `DiffusionProcessor`, it is `True` for the samples whose diffusion timestep is below `prediction_loss_cutoff` (default `0.5`) of `timesteps`.
-
-If the weight `loss_weights.prediction` is greater than `0` (default `0`), the model does these steps:
-
-1. It decodes `prediction` and compares it to the target.
-   It compares only the forecast steps in the prediction.
-2. It uses only the samples in `sample_mask`.
-   If `sample_mask` is `None`, it uses all the samples.
-   For a diffusion processor, these are the samples with a low timestep: at high timesteps, the x_0 estimate is mostly noise.
-   If no sample is in the mask, this loss is `0`.
-3. It adds this loss to the total loss, with the weight `loss_weights.prediction`.
-   It logs this loss as `train_prediction_loss`.
-
-This loss trains the processor, the decoder and the encoders against the target in physical space.
-The weight must not be negative.
-If the prediction has no gradients during training, training raises a `ValueError`.
+The latent loss does not go through the decoder.
+Two optional loss terms can train the decoder.
+Set their weights at the top level of the model config:
 
 ```yaml
 loss_weights:
   reconstruction: 1.0
   prediction: 0.5
-
-processor:
-  _target_: cryocast.models.processors.DiffusionProcessor
-  timesteps: 250
 ```
 
-The model freezes the decoder only if both weights are `0`.
-In this case, the training loss does not use the decoder.
+| Weight | Default | Effect | Logged as |
+|--------|---------|--------|-----------|
+| `reconstruction` | `0` | Decodes `y` and compares it to the target. This trains the encoders and the decoder, and keeps the latent space compatible with the decoder. | `train_reconstruction_loss` |
+| `prediction` | `0` | Decodes `prediction` with gradients and compares it to the target. It uses only the samples in `sample_mask`. This trains the processor, the decoder and the encoders. | `train_prediction_loss` |
+
+The model logs the latent loss as `train_latent_loss` if one of the weights is greater than `0`.
+The weights must not be negative.
+If both weights are `0`, the model freezes the decoder and the finaliser.
+Single-stage training then fails, so use multistage training or set a weight.
+If `reconstruction` is `0` and the encoders or the decoder can train, the model logs a warning.
+If `prediction` is greater than `0`, the `prediction` from `rollout` must have gradients during training.
+For `DiffusionProcessor`, `sample_mask` selects the samples with a diffusion timestep below `prediction_loss_cutoff` (default `0.5`) of `timesteps`.
+
+A processor with `computes_loss_in_latent_space=True` cannot use a physical rollout.
 
 !!! warning
-    The `future_<input>` keys contain ground-truth data for the forecast steps.
-    The model uses them only to calculate the training loss.
-    The model does not give them to `forward`.
-    Do not use them in a different part of the model.
+    Do not use the `future_<input>` keys in other parts of the model.
+    They contain ground-truth data for the forecast steps.
+    The model uses them only for the training loss, and does not give them to `forward`.
 
 !!! note
-    The data module reads more data for each sample when it loads the forecast steps.
-    It loads them only for the processor and finetune stages, because the encoder and decoder stages do not use them.
-    A sample is valid only if all the input groups have data for all the forecast steps.
-    Thus, the dataset can contain fewer samples. For example, the Argo data has some missing dates.
+    The data module loads the forecast steps only if the processor sets `computes_loss_in_latent_space=True`.
+    The encoder and decoder stages of multistage training do not load them.
+    A sample is valid only if all input groups have data for all forecast steps.
+    Thus the dataset can contain fewer samples. For example, the Argo data has some missing dates.
 
 !!! note
-    The loss is calculated on all the channels of the latent space, with the same weight for each channel.
+    The latent loss uses all channels of the latent space with the same weight.
     Most of these channels come from input groups that are not the target, for example ERA5.
+
+### Latent statistics
+
+A processor can have a `latent_normaliser` attribute, for example a `LatentNormaliser` from `cryocast.models.diffusion`.
+If this normaliser is not fitted, the model measures the latent statistics before the first optimiser step.
+`DiffusionProcessor` makes one if you set `normalise_latents: true`.
 
 ## Register the processor in config
 
-Add a model config under `cryocast/config/model/` that points `processor._target_` at your class:
+Add a model config under `cryocast/config/model/`.
+Set `processor._target_` to your class:
 
 ```yaml
 # cryocast/config/model/cnn_mydiffusion_cnn.yaml
 _target_: cryocast.models.EncodeProcessDecode
 
-name: cnn-ddpm-cnn
+name: cnn-mydiffusion-cnn
+
+loss_weights:
+  reconstruction: 1.0
+  prediction: 1.0
 
 encoders:
   latent_space: [144, 144]
   era5:
     _target_: cryocast.models.encoders.CNNEncoder
+  float-argo:
+    _target_: cryocast.models.encoders.CNNEncoder
   sic-osisaf:
     _target_: cryocast.models.encoders.CNNEncoder
 
 processor:
-  _target_: cryocast.models.processors.MyDiffusionProcessor
-  timesteps: 1000
+  _target_: my_package.processors.MyDiffusionProcessor
 
 decoder:
   _target_: cryocast.models.decoders.CNNDecoder
-  bounded: false
 ```
 
-Then run training with:
+The model config must have one encoder for each input group of the `variables` config.
+The default `variables: sic-osisaf` has the input groups `era5`, `float-argo` and `sic-osisaf`.
+Train the model:
 
 ```bash
 uv run cryocast train model=cnn_mydiffusion_cnn

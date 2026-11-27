@@ -1,69 +1,60 @@
 # Metrics
 
-`cryocast.metrics` ([API reference](../api/metrics.md)) implements several
-`torchmetrics.Metric` classes, each computed per forecast lead time.
-Using a combination of these metrics it is possible to understand why model results differ.
-Here we use six synthetic scenarios to show what each metric actually captures and what its strengths and weaknesses are.
+`cryocast.metrics` ([API reference](../api/metrics.md)) contains `torchmetrics.Metric` classes.
+Each metric gives one value for each forecast lead time.
+Different metrics show different types of error, so use a combination of them to compare models.
+This page uses six synthetic scenarios to show what each metric measures, and its limits.
 
-## Selecting which metrics run
+## Select the metrics
 
-Which metrics are computed during training, validation, and testing is controlled by the `reporting.metrics` Hydra config group.
-Each entry gives the metric's `name`, which is its key in logs and W&B, a Hydra `_target_` and any other constructor arguments:
+The `reporting.metrics` Hydra config group sets the metrics for the training, validation and test steps.
+Each entry has a `name`, a Hydra `_target_` and the other constructor arguments.
+The `name` is the key of the metric in the logs and in W&B. It must be unique.
 
 ```yaml
 reporting:
   metrics:
-    - name: accuracy
-      _target_: cryocast.metrics.IceNetAccuracyPerForecastDay
     - name: sieerror
       _target_: cryocast.metrics.SeaIceExtentErrorPerForecastDay
     - name: fss_neighbourhood_size_5
       _target_: cryocast.metrics.FractionalSkillScorePerForecastDay
       neighbourhood_size: 5
+    - name: my_metric
+      _target_: my_package.metrics.MyMetric
+      threshold: 0.3
 ```
 
-See `cryocast/config/reporting/metrics/default.yaml` for the full default list.
-The same form works as a command-line override:
+`cryocast/config/reporting/metrics/default.yaml` gives the default list.
+You can also set the list on the command line:
 
 ```bash
 uv run cryocast train --config-name <config> \
   'reporting.metrics=[{name: mae, _target_: cryocast.metrics.MAEPerForecastDay}]'
 ```
 
-## Adding your own metrics
+To add your own metric, add an entry that points `_target_` at any `torchmetrics.Metric` class.
+Hydra imports the module, so the metric works in `train` and in `evaluate` with no other changes.
 
-Any `torchmetrics.Metric` can be added as a metric, by adding an entry to `reporting.metrics` in the same form as the built-in metrics:
+Two mixins from `cryocast.metrics` change how the model uses a metric:
 
-```yaml
-reporting:
-  metrics:
-    - name: mae
-      _target_: cryocast.metrics.MAEPerForecastDay
-    - name: my_metric
-      _target_: my_package.metrics.MyMetric
-      threshold: 0.3
-```
-
-The `name` is used as the metric's key in logs and W&B, and must be unique.
-Hydra imports the module itself, so this works through the `cryocast` CLI and when evaluating a saved checkpoint, without any extra set-up.
-
-Two mixins from `cryocast.metrics` change how the model treats a metric:
-
-- `LandMaskMixin`: the model must pass its land mask (or `None`) to the metric as a `land_mask` keyword argument at construction time.
-- `SingleChannelMetricMixin`: the metric only makes sense for a single output channel (e.g. sea ice concentration), so it is skipped automatically for models that predict several channels.
+| Mixin | Effect |
+|-------|--------|
+| `LandMaskMixin` | The model gives its land mask (or `None`) to the metric as the `land_mask` keyword argument. |
+| `SingleChannelMetricMixin` | The metric is for one output channel only. The model does not use it if the model predicts more than one channel. |
 
 ## The scenarios
 
-All metrics below are computed against the same synthetic truth (a circular ice cap that shrinks over six forecast days, standing in for melt) and six prediction scenarios that implement a different type of error:
+The synthetic truth is a circular ice cap that becomes smaller over six forecast days, as in a melt season.
+Each scenario has a different type of error:
 
-| Scenario | Error description |
+| Scenario | Error |
 |---|---|
-| `perfect` | matches the truth exactly (sanity check) |
-| `overestimate extent` | melts too slowly — too much ice predicted |
-| `underestimate extent` | melts too fast — too little ice predicted |
-| `persistence` | naive baseline: day-0 truth repeated at every lead time |
-| `shifted edge` | same radius (and area) as the truth, but displaced sideways |
-| `noisy` | truth plus small random per-pixel noise |
+| `perfect` | No error. The prediction is equal to the truth. |
+| `overestimate extent` | The ice melts too slowly, so there is too much ice. |
+| `underestimate extent` | The ice melts too quickly, so there is too little ice. |
+| `persistence` | The truth on day 0, repeated at each lead time |
+| `shifted edge` | The same radius and area as the truth, but moved sideways |
+| `noisy` | The truth plus small random noise on each pixel |
 
 ![Truth vs. each scenario, day 3](../assets/metrics-scenarios.png)
 
@@ -71,119 +62,142 @@ All metrics below are computed against the same synthetic truth (a circular ice 
 
 ![All metrics vs. forecast day, all scenarios](../assets/metrics-comparison.png)
 
-| Metric | What it measures | Units |
+| Metric | Measures | Units |
 |---|---|---|
-| [`MAEPerForecastDay`](#mae-rmse) | mean absolute pixel-wise concentration error | concentration |
-| [`RMSEPerForecastDay`](#mae-rmse) | root-mean-squared pixel-wise concentration error | concentration |
-| [`SSIMPerForecastDay`](#ssim) | local structural similarity (luminance, contrast, structure) | score (≤ 1) |
-| [`CentroidErrorPerForecastDay`](#centroid-error) | distance between the predicted and true value-weighted centroids | pixels |
-| [`SpatialMeanGroundTruthPerForecastDay` / `SpatialMeanPredictionPerForecastDay`](#spatial-mean-trace) | spatial-mean concentration of the true / predicted field | concentration |
-| [`IceNetAccuracyPerForecastDay`](#accuracy) | binary ice/no-ice classification accuracy at the 0.15 threshold | % |
-| [`SeaIceExtentErrorPerForecastDay`](#sie-error) | signed difference between predicted and true total ice area | km² |
-| [`IntegratedIceEdgeErrorPerForecastDay`](#iiee) | area of the symmetric difference between predicted and true ice extent | km² |
-| [`DistanceAveragedIceEdgeErrorPerForecastDay`](#diiee) | IIEE normalised by combined edge length, as an average displacement | km |
-| [`FractionalSkillScorePerForecastDay`](#fss) | how well the ice edge is positioned within a neighbourhood tolerance | score (≤ 1) |
+| [`MAEPerForecastDay`](#mae-rmse) | Mean absolute error of concentration, pixel by pixel | concentration |
+| [`RMSEPerForecastDay`](#mae-rmse) | Root-mean-square error of concentration, pixel by pixel | concentration |
+| [`SSIMPerForecastDay`](#ssim) | Local structural similarity (luminance, contrast, structure) | score (≤ 1) |
+| [`CentroidErrorPerForecastDay`](#centroid-error) | Distance between the value-weighted centroids of the prediction and the truth | pixels |
+| [`SpatialMeanGroundTruthPerForecastDay` / `SpatialMeanPredictionPerForecastDay`](#spatial-mean-trace) | Spatial mean of the true or the predicted concentration | concentration |
+| [`IceNetAccuracyPerForecastDay`](#accuracy) | Accuracy of the ice / no-ice classification at the 0.15 threshold | % |
+| [`SeaIceExtentErrorPerForecastDay`](#sie-error) | Signed difference between the predicted and the true ice area | km² |
+| [`IntegratedIceEdgeErrorPerForecastDay`](#iiee) | Area where the predicted and the true ice extent do not agree | km² |
+| [`DistanceAveragedIceEdgeErrorPerForecastDay`](#diiee) | IIEE divided by the total length of the ice edges, as a mean displacement | km |
+| [`FractionalSkillScorePerForecastDay`](#fss) | Position of the ice edge, with a tolerance of one neighbourhood | score (≤ 1) |
 
 ## Continuous metrics
 
-These are general-purpose metrics for comparing continuous fields, not specific to
-sea ice — most originate from image quality or regression evaluation and apply
-unchanged to any gridded continuous variable.
+These metrics compare continuous fields. They are not specific to sea ice.
 
 ### MAE / RMSE
 
-`MAEPerForecastDay` and `RMSEPerForecastDay` compare concentration directly,
-pixel-by-pixel, independent of spatial pattern.
+`MAEPerForecastDay` and `RMSEPerForecastDay` compare the concentration pixel by pixel.
+They do not use the spatial pattern.
 
-**Limitations:** Although these two produce similar rankings, RMSE weights large errors more than MAE, so it separates a few big
-misses (`shifted edge`) from many small ones (`noisy`) more sharply than MAE does.
-Neither metric distinguishes a coherent structural error from scattered noise with
-the same total magnitude — that distinction is what SSIM is for.
+**Limits:** RMSE gives more weight to large errors than MAE.
+Thus RMSE shows the difference between a few large errors (`shifted edge`) and many small errors (`noisy`) more clearly.
+Neither metric can tell a structural error from random noise of the same total size. Use SSIM for this.
 
 ### SSIM
 
-`SSIMPerForecastDay` compares fields within a Gaussian-weighted window, combining local luminance, contrast, and structure (Wang et al., 2004), rather than comparing every pixel independently.
+`SSIMPerForecastDay` compares the fields in a Gaussian-weighted window (Wang et al., 2004).
+It combines local luminance, contrast and structure.
 
-**Limitations:** SSIM is the one metric here that penalises `noisy` heavily (SSIM ≈ 0.58 averaged over the forecast) despite its low MAE/RMSE and high accuracy — independent per-pixel noise disrupts the local variance/covariance structure SSIM measures even though it averages out to a small mean error.
-It broadly agrees with most metrics that `persistence` and `shifted edge` are worst overall (both systematically wrong at every scale), but disagrees sharply on `noisy`, which most metrics rate as one of the *best* scenarios.
+**Limits:** SSIM is the only metric here that gives `noisy` a bad score (SSIM ≈ 0.58, mean over the forecast).
+Noise on each pixel changes the local variance and covariance, but its mean error is small.
+Thus SSIM disagrees with most other metrics, which give `noisy` one of the best scores.
+SSIM agrees that `persistence` and `shifted edge` are the worst scenarios.
 
 ### Centroid Error
 
-`CentroidErrorPerForecastDay` measures the Euclidean distance, in pixels, between the value-weighted centroid ("center of mass") of the predicted and true fields — where the ice is, not how much of it there is.
+`CentroidErrorPerForecastDay` measures the Euclidean distance, in pixels, between the value-weighted centroids of the prediction and the truth.
+It shows where the ice is, not how much ice there is.
 
-**Limitations:** centroid error is blind to size bias by construction: growing or shrinking a circle around a fixed centre never moves its centre of mass, so `overestimate extent`, `underestimate extent`, and `persistence` all score ≈ 0 despite being some of the worst-performing scenarios by every area-based metric.
-`shifted edge` is the only scenario it penalises, converging toward the true 6-pixel displacement as the forecast progresses.
-Pair it with an area-based metric (SIE error, IIEE) to separate "wrong amount of ice" from "ice in the wrong place."
+**Limits:** Centroid error cannot see a bias in size.
+A circle that becomes larger or smaller around a fixed centre keeps the same centroid.
+Thus `overestimate extent`, `underestimate extent` and `persistence` score ≈ 0, but area-based metrics give them bad scores.
+Only `shifted edge` gets a bad score. It moves towards the true 6-pixel displacement over the forecast.
+Use it together with SIE error or IIEE.
 
 ### Spatial-mean trace
 
-`SpatialMeanGroundTruthPerForecastDay` and `SpatialMeanPredictionPerForecastDay` each report the land-masked spatial mean of one field — the true concentration and the predicted concentration respectively — per forecast lead time. They are computed identically to every other `PerForecastDay` metric, and only differ in what they report: the field itself rather than an error between fields. Enabling both plots their traces together (they share the `spatial_mean` group, [as `fss_*` does](#fss)), so a systematic bias or a collapse toward a constant value shows up directly as the two traces pulling apart.
+`SpatialMeanGroundTruthPerForecastDay` and `SpatialMeanPredictionPerForecastDay` give the land-masked spatial mean of the true and the predicted concentration at each lead time.
+They give the field itself, not an error.
+If you enable both, the metric summary plots them together in the `spatial_mean` group.
+A bias, or a collapse to a constant value, then shows as a gap between the two traces.
 
-**Limitations:** like SIE error, the spatial mean is blind to spatial displacement — `shifted edge` has the same mean concentration as the truth throughout, so the two traces overlap despite the scenario being one of the worst by every other metric. It is not an error metric in its own right; pair it with MAE/RMSE or an area-based metric to see whether a matching mean also means a matching field.
+**Limits:** The spatial mean cannot see a displacement.
+`shifted edge` has the same mean concentration as the truth, so the two traces overlap.
+It is not an error metric. Use it together with MAE, RMSE or an area-based metric.
 
-## Threshold-based (sea ice) metrics
+## Threshold-based sea ice metrics
 
-These metrics have been developed specifically for quantifying errors in sea ice predictions.
-They work by first using a threshold (0.15 concentration) to get a binary ice/no-ice mask and then compare *that*, rather than the raw concentration.
+These metrics are specific to sea ice.
+They apply a threshold (0.15 concentration) to make an ice / no-ice mask.
+Then they compare the masks, not the concentration.
 
 ### Accuracy
 
-`IceNetAccuracyPerForecastDay` reports the fraction of pixels that are correctly classified as either ice or no ice.
+`IceNetAccuracyPerForecastDay` gives the fraction of pixels with the correct ice / no-ice class.
 
-**Limitations:** accuracy only cares which side of the threshold a pixel lands on, not by how much.
-The `noisy` scenario scores 98 %+ despite non-zero MAE/RMSE, but `shifted edge` is penalised heavily (~81 % on average) since displaced ice pushes many pixels across the threshold in both directions.
+**Limits:** Accuracy only uses the side of the threshold, not the distance from it.
+`noisy` scores more than 98 %, but its MAE and RMSE are not zero.
+`shifted edge` scores approximately 81 % (mean over the forecast), because the displacement moves many pixels across the threshold.
 
 ### SIE error
 
-`SeaIceExtentErrorPerForecastDay` sums total ice area over the whole field and takes the signed difference from the truth.
-Positive means the model over-predicts extent.
+`SeaIceExtentErrorPerForecastDay` gives the total predicted ice area minus the total true ice area.
+A positive value means that the model predicts too much ice.
 
-**Limitations:** SIE error is blind to spatial displacement. `shifted edge` has the *same* total area as the truth every day, so its SIE error is near zero even though it is one of the worst scenarios by every other metric — area errors can cancel across the field even when the field is badly wrong locally.
-Combine it with a spatial metric such as IIEE, which does not let displacement errors cancel out.
+**Limits:** SIE error cannot see a displacement.
+`shifted edge` has the same total area as the truth, so its SIE error is near zero.
+Area errors in different parts of the field can cancel.
+Use it together with IIEE, which does not let errors cancel.
 
 ### IIEE
 
-`IntegratedIceEdgeErrorPerForecastDay` measures the area of the *symmetric difference* between predicted and true ice extent (Goessling et al., 2016) — every disagreeing pixel counts, regardless of which side of the truth it's on.
+`IntegratedIceEdgeErrorPerForecastDay` gives the area where the predicted and the true ice extent do not agree (Goessling et al., 2016).
+Each pixel that does not agree counts, on either side of the truth.
 
-Splitting the disagreement into an over-prediction area `A` (model says ice, truth says none) and an under-prediction area `B` (model says none, truth says ice) makes the relationship to SIE error explicit:
+Let `A` be the area where only the model predicts ice, and `B` the area where only the truth has ice:
 
-- SIE error = `(A − B) × pixel area` — a *signed* net difference, so `A` and `B` can cancel.
-- IIEE = `(A + B) × pixel area` — an *unsigned* sum, so they never cancel.
+- SIE error = `(A − B) × pixel area`. This value is signed, so `A` and `B` can cancel.
+- IIEE = `(A + B) × pixel area`. This value is not signed, so `A` and `B` do not cancel.
 
-IIEE is therefore always ≥ `|SIEError|`, with equality only when the disagreement is one-sided (`A = 0` or `B = 0`).
+Thus IIEE ≥ `|SIE error|`. The two are equal only if `A = 0` or `B = 0`.
 
-**Limitations:** IIEE is a raw area, so its magnitude scales with domain size and total ice extent — a "good" IIEE for a large, heavily ice-covered domain is a different number than a "good" IIEE for a small or mostly ice-free one, even for equally skilled forecasts, so raw values aren't comparable across regions or seasons (DIIEE's edge-length normalisation exists to address this).
-IIEE also only reports *how much* area disagrees, not how that disagreement is distributed spatially: the same IIEE value can come from a small shift along a long, convoluted ice edge or a large shift along a short one, so it cannot be read as a literal displacement distance the way DIIEE can.
+**Limits:** IIEE is an area, so its size depends on the size of the domain and on the total ice extent.
+Do not compare raw values between regions or seasons. DIIEE removes part of this effect.
+IIEE does not show how the error is distributed.
+A small shift along a long ice edge and a large shift along a short ice edge can give the same IIEE.
 
-**Interpreting alongside SIE error:** the gap between the two is itself diagnostic.
-`shifted edge` has near-zero SIE error but the *largest* IIEE of any scenario, because the displacement creates an over-prediction region on one side of the truth and an under-prediction region on the other — `A` and `B` are both large but roughly equal, so they cancel in `A − B` while adding up unchanged in `A + B`.
-For pure area biases with no displacement (`overestimate extent`, `underestimate extent`, `persistence`), only one of `A` or `B` is non-zero, so IIEE tracks `|SIEError|` almost exactly.
-Report both together: if they're close, the model has a simple area bias; if IIEE is much larger, the total amount of ice is roughly right but it's in the wrong place — something SIE error alone would hide.
+**Use with SIE error:** The gap between the two metrics shows the type of error.
+`shifted edge` has near-zero SIE error but the largest IIEE of all scenarios.
+Its `A` and `B` are both large and almost equal, so they cancel in `A − B` but add in `A + B`.
+For an area bias with no displacement (`overestimate extent`, `underestimate extent`, `persistence`), `A` or `B` is zero, so IIEE is almost equal to `|SIE error|`.
+If the two values are near, the model has an area bias.
+If IIEE is much larger, the total ice area is approximately correct but the ice is in the wrong place.
 
 ### DIIEE
 
-`DistanceAveragedIceEdgeErrorPerForecastDay` rescales IIEE into a length (km) by dividing by the combined predicted + true ice-edge length, giving a rough "average displacement" distance.
+`DistanceAveragedIceEdgeErrorPerForecastDay` divides IIEE by the total length of the predicted and the true ice edges.
+The result is a length in km, which is approximately the mean displacement.
 
-**Limitations:** DIIEE's denominator (combined edge length) is itself computed from the current prediction and truth, not a fixed constant like `pixel_size` — so it moves independently of the underlying error.
-A change in DIIEE from one lead time to the next can reflect a genuine change in forecast quality, a change in how much ice edge there is to normalise against, or both, and there is no way to tell which from DIIEE alone.
-DIIEE is also undefined (NaN) whenever both fields have no ice edge at all — fully ice-covered or fully ice-free — since the denominator is then zero.
-IIEE has no such gap: it is always well-defined and correctly reports 0 for a perfect match in that same case.
-This matters most near total melt or freeze-up, where DIIEE can go missing from a lead-time average exactly when IIEE keeps working.
+**Limits:** The edge length comes from the current prediction and truth, so it changes independently of the error.
+A change in DIIEE can come from a change in forecast quality, a change in edge length, or both.
+DIIEE cannot tell you which.
+If neither field has an ice edge (fully ice-covered or fully ice-free), DIIEE is NaN.
+IIEE is always defined, and gives 0 for a perfect match.
+Thus, near full melt or freeze-up, DIIEE can be absent from a mean over lead times.
 
-**Interpreting alongside IIEE:** because its denominator is scenario- and time-dependent, DIIEE is not a fixed rescaling of IIEE — the two curves for the same scenario can have very different shapes.
-`shifted edge` illustrates this clearly: its IIEE declines steadily across the forecast (220,625 km² on day 0 down to 142,500 km² by day 5), which on its own looks like the forecast is improving, but its DIIEE stays within a narrow band around 110 km throughout.
-The displacement itself never changes — the ice cap is always offset sideways by the same fixed distance — what's actually happening is that the cap is simply melting and getting smaller, so there is less total area available to disagree over, which is enough on its own to shrink IIEE even though the underlying positional error hasn't improved at all
-DIIEE divides that same area by the combined edge length, which shrinks for the same reason, and this approximately cancels the "the whole cap is smaller now" effect out of the ratio — revealing that the actual displacement has stayed essentially constant rather than improved.
+**Use with IIEE:** DIIEE is not a fixed scale of IIEE, so the two curves can have different shapes.
+For `shifted edge`, IIEE decreases from 220,625 km² on day 0 to 142,500 km² on day 5.
+DIIEE stays near 110 km for all days.
+The displacement does not change. The ice cap melts, so there is less area that can disagree.
+The edge length decreases for the same reason, so DIIEE removes this effect and shows a constant displacement.
 
 ### FSS
 
-`FractionalSkillScorePerForecastDay` reduces each field to a binary ice-edge map, then compares the local fraction of edge cells within a `neighbourhood_size × neighbourhood_size` window (Roberts and Lean, 2008; Melsom et al., 2019).
-A small neighbourhood only forgives sub-pixel jitter; a large one forgives an edge displaced by many grid cells — computing FSS across a range of sizes and finding where it crosses 0.5 gives a rough "effective resolution" for edge position.
+`FractionalSkillScorePerForecastDay` makes a binary ice-edge map from each field.
+Then it compares the fraction of edge cells in a `neighbourhood_size × neighbourhood_size` window (Roberts and Lean, 2008; Melsom et al., 2019).
+A small neighbourhood accepts only small displacements. A large neighbourhood accepts an edge that is many grid cells away.
+Calculate FSS for a range of sizes. The size where FSS crosses 0.5 is approximately the effective resolution of the edge position.
 
 ![FSS vs. neighbourhood size, mean over forecast days](../assets/fss-neighbourhood.png)
 
-**Limitations:** FSS says nothing about *how much* concentration is wrong at a pixel, only whether the edge is in approximately the right place.
-`noisy` scores highest of any imperfect scenario (FSS ≈ 0.97 at a 5-pixel neighbourhood) since the edge survives small per-pixel noise almost perfectly, while `persistence` and `shifted edge` are the slowest to recover as the neighbourhood grows, since both are systematically — not just locally — wrong.
+**Limits:** FSS does not show the concentration error at a pixel. It shows only if the edge is approximately in the correct position.
+`noisy` has the highest score of the imperfect scenarios (FSS ≈ 0.97 with a 5-pixel neighbourhood), because small noise does not move the edge.
+`persistence` and `shifted edge` improve the most slowly as the neighbourhood becomes larger, because their error is systematic.
 
 ## References
 

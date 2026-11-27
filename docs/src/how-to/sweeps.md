@@ -1,16 +1,16 @@
 # Run a hyperparameter sweep
 
-This guide walks through running a W&B sweep.
-We use Optuna to sample the hyperparameters and we run each trial as an independent job.
-Jobs are tracked in a local `sqlite` database, so switching platforms just involves copying the sweep directory.
+This guide shows how to run a W&B sweep.
+Optuna samples the hyperparameters, and each trial runs as an independent job.
+A local `sqlite` database records the trials. To move a sweep to a different platform, copy the sweep directory.
 
 ## Prerequisites
 
-Complete the [training prerequisites](train.md#prerequisites) (W&B login) first.
+Do the [training prerequisites](train.md#prerequisites).
 
 ## 1. Define the search space
 
-Create a search-space YAML, e.g. `example.sweep.yaml`:
+Create a search-space YAML file, for example `example.sweep.yaml`:
 
 ```yaml
 name: example
@@ -28,56 +28,77 @@ parameters:
     high: 2.0
 ```
 
-Every sweep is optimised against the trial's best `validation_loss`, taken from the training run's checkpoint callback; this is not configurable.
+| Key | Description |
+|-----|-------------|
+| `sampler` | The Optuna sampler: `gp`, `qmc`, `random` or `tpe` |
+| `seed` | The random seed of the sampler (default `0`) |
+| `parameters` | Hydra override paths, the same as for `cryocast train key=value` |
 
-`parameters` keys are Hydra dotted override paths, exactly as you'd pass them to `cryocast train key=value`. Each entry is one of:
+Each parameter has one of these types:
 
-- `type: float` / `type: int` — `low`, `high`, optionally `log: true` (log-uniform) or `step`.
-  `log` and `step` are mutually exclusive: `type: int` requires `step: 1` (the default) when `log: true`, and `type: float` does not accept a `step` at all when `log: true`.
-- `type: categorical` — `choices: [...]`
+| Type | Keys |
+|------|------|
+| `float` | `low`, `high`, and optionally `log: true` or `step`. You cannot use `step` with `log: true`. |
+| `int` | `low`, `high`, and optionally `log: true` or `step`. With `log: true`, `step` must be `1` (the default). |
+| `categorical` | `choices: [...]` |
 
-## 2. Generate the sweep
+The sweep minimises the best `validation_loss` of each trial, from the checkpoint callback of the training run.
+You cannot change this metric.
+
+## 2. Create the sweep
+
+Run this command:
 
 ```bash
-uv run cryocast sweep initialise --sweep-yaml example.sweep.yaml --config-name baseline/02_cnn_unet_cnn
+uv run cryocast sweep initialise --sweep-yaml example.sweep.yaml --config-name baseline/cnn_unet_cnn
 ```
 
 !!! note
-    `--sweep-yaml` is a full filesystem path, resolved relative to your current working directory (or given as an absolute path).
-    This is different from `--config-name`, which resolved relative to `cryocast/config/`.
+    `--sweep-yaml` is a file path, relative to your current directory or absolute.
+    `--config-name` is relative to `cryocast/config/`.
 
-This will create a new W&B sweep and a local directory under `<base_path>/sweeps/<sweep_id>`.
-That directory contains the following files:
+The command checks each parameter against the config. If a parameter path is not in the config, the command raises a `ValueError`.
+Then it creates a W&B sweep and the directory `<base_path>/sweeps/<sweep_id>`, which contains these files:
 
-- `model_config.yaml`: the base `cryocast` config
-- `optuna.yaml`: the sweep config
-- `optuna.db`: a record of local trials (not human-readable)
-- `sampler.pkl`: the state of the Optuna sampler (not human-readable)
-- `sampler.pkl.lock`: a lock file governing concurrent access to `sampler.pkl`
+| File | Contents |
+|------|----------|
+| `model_config.yaml` | The base CryoCast config |
+| `optuna.yaml` | The sweep config |
+| `optuna.db` | The record of the local trials |
+| `sampler.pkl` | The state of the Optuna sampler |
+| `sampler.pkl.lock` | The lock file that controls concurrent access to `sampler.pkl` |
 
 ## 3. Run a trial
 
+Run this command:
+
 ```bash
-uv run cryocast sweep trial --sweep-path <path to sweep directory created above>
+uv run cryocast sweep trial --sweep-path <sweep-directory>
 ```
 
-This will run a single job registered as part of the W&B sweep.
+Each command runs one trial of the W&B sweep.
+To run more trials in the same search space, run the command again.
+To change the search space, create a new sweep.
 
-## 4. Check results
+`sweep trial` also accepts `--multistage` and `--checkpoint-dir`, with the same effect as for [`train`](train.md).
+With `--checkpoint-dir`, the trial uses the parameter values of the stopped run.
+If the trial runs out of GPU memory, Optuna records the trial as pruned.
 
-All trials will create a W&B run which can be examined as usual.
-They will also create an entry in the W&B sweep which provides an easy comparison between all runs in the sweep.
+## 4. Check the results in W&B
+
+Each trial makes a W&B run in the `train` project.
+The W&B sweep page compares all the runs in the sweep.
 
 ![W&B sweep](../assets/wandb-sweep.png)
 
-If you want to run additional trials in the same search space, simply run `uv run cryocast sweep trial ...` again.
-If you want to refine the search space, you will need to create a new sweep with `uv run cryocast sweep initialise ...`.
+## 5. Show the best trial
 
-## 5. Summarise the best trial
+Run this command:
 
 ```bash
-uv run cryocast sweep summarise --sweep-path <path to sweep directory created above>
+uv run cryocast sweep summarise --sweep-path <sweep-directory>
 ```
 
-This prints the number of completed trials and the value and hyperparameters from the best trial, read directly from the local Optuna study.
-Unlike `sweep trial`, it does not need a W&B connection.
+The command reads the local Optuna study, so it does not need a W&B connection.
+It shows the number of trials in each state, and the value and parameters of the best trial.
+If two or more completed trials have different values, it also shows an estimate of the importance of each parameter.

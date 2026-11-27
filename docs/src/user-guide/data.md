@@ -1,18 +1,22 @@
 # Data
 
-CryoCast downloads data using [Anemoi](https://anemoi.readthedocs.io/projects/datasets/en/latest/).
-The northern and southern hemispheres are treated as separate datasets.
+CryoCast uses [Anemoi](https://anemoi.readthedocs.io/projects/datasets/en/latest/) to download data from three sources:
 
-- OSI SAF sea ice concentration (serving as both a model input and a forecast target)
-- ERA5 atmospheric reanalysis fields (e.g. temperature, wind, radiation)
-- Argo ocean float observations (e.g. surface and sub-surface ocean state)
+| Source | Contents | Dataset group |
+| --- | --- | --- |
+| [OSI SAF](#osi-saf-data) | Sea-ice concentration. This is an input and the forecast target | `sic-osisaf` |
+| [ERA5](#era5-data) | Atmospheric reanalysis fields | `era5` |
+| [Argo](#argo-float-data) | Ocean float observations | `float-argo` |
 
-Each dataset has a "full" (multi-decadal) and a "sample" (2-3 year) variant, with the resolution and date range encoded into the filename, following [Anemoi conventions](https://anemoi.readthedocs.io/projects/registry/en/stable/naming-conventions.html).
+There are separate datasets for the northern and southern hemispheres.
+Each source has a full dataset and a smaller sample dataset.
+The dataset name gives the resolution and the date range, and follows the [Anemoi naming conventions](https://anemoi.readthedocs.io/projects/registry/en/stable/naming-conventions.html).
+To select datasets, refer to [Configuration](configuration.md#datasets).
 
 ## OSI SAF data
 
-To obtain continuous sea-ice concentration records from 1979 through to the present day, a series of OSI SAF datasets with 25 km spatial resolution are combined.
-Each of these is a L3/L4 reprocessed product, drawing primarily on satellite data.
+CryoCast combines five OSI SAF products with a spatial resolution of 25 km. The result is a continuous record from 1979 to 2025.
+Each product is a reprocessed L3/L4 product. Most of the data comes from satellites.
 
 | Period | Product | Sensor family |
 | --- | --- | --- |
@@ -22,65 +26,76 @@ Each of these is a L3/L4 reprocessed product, drawing primarily on satellite dat
 | 2012-07-24 to 2020-12-31 | OSI-458 | AMSR2 |
 | 2021-01-01 to 2025-12-31 | OSI-438 | AMSR2 |
 
-The full-resolution datasets are detailed in:
+The full datasets are:
 
 - `cryocast/config/data/datasets/full_sicnorth_osisaf_25p0km_1979_2025_24h_v1.yaml`
 - `cryocast/config/data/datasets/full_sicsouth_osisaf_25p0km_1979_2025_24h_v1.yaml`
 
-and contain the following subset of [available variables](https://osisaf-hl.met.no/sites/osisaf-hl/files/user_manuals/osisaf_pum_sea-ice-conc-climate-data-record_3.3.pdf)
+They contain these [variables](https://osisaf-hl.met.no/sites/osisaf-hl/files/user_manuals/osisaf_pum_sea-ice-conc-climate-data-record_3.3.pdf):
 
-- `ice_conc`: sea ice concentration
-- `status_flag`: categorisation of the predominant surface
-- `total_standard_uncertainty`: uncertainty on the sea ice concentration
+| Variable | Description |
+| --- | --- |
+| `ice_conc` | Sea-ice concentration |
+| `status_flag` | The type of the predominant surface |
+| `total_standard_uncertainty` | The uncertainty of the sea-ice concentration |
 
-### Other OSI SAF products
+OSI SAF also has products with a higher resolution, for example 10 km. CryoCast does not use them.
 
-Higher resolution OSI SAF datasets exist (for example with 10 km spatial resolution), but these are not currently used by CryoCast.
+## ERA5 data
 
-## ERA 5 data
+CryoCast gets [ERA5](https://cds.climate.copernicus.eu/) atmospheric reanalysis data from 1979 to 2025 through the CDS MARS API.
+The data has a resolution of 0.25 degrees. CryoCast reprojects it onto the 25 km EASE2 grid of the sea-ice data.
 
-Atmospheric reanalysis data from 1979 through to the present day is retrieved from [ERA5](https://cds.climate.copernicus.eu/) via the CDS MARS API.
-Data is download at 0.25 degree resolution before being reprojected onto the same 25 km EASE2 grid as the sea-ice concentration records.
-
-The full-resolution datasets are detailed in:
+The full datasets are:
 
 - `cryocast/config/data/datasets/full_weathernorth_era5_25p0km_1979_2025_24h_v3.yaml`
 - `cryocast/config/data/datasets/full_weathersouth_era5_25p0km_1979_2025_24h_v3.yaml`
 
-and contain the following subset of [available variables](https://codes.ecmwf.int/grib/param-db?encoding=grib2&ordering=id&limit=20&page=1):
+They contain these [variables](https://codes.ecmwf.int/grib/param-db?encoding=grib2&ordering=id&limit=20&page=1):
 
-Surface fields (`levtype: sfc`):
-
-- `2t`: 2 m air temperature
-- `sp`: surface pressure
-- `10u`, `10v`: 10 m wind components
-- `msl`: mean sea level pressure
-
-Pressure-level fields (`levtype: pl`, at 10, 250, 500 and 1000 hPa):
-
-- `z`: geopotential height
-- `t`: air temperature
-- `q`: specific humidity
-- `u`, `v`: wind components
-
-Time-varying forcings, computed rather than retrieved:
-
-- `cos_julian_day`, `sin_julian_day`: encoded day of year
-- `insolation`: top-of-atmosphere solar radiation
+| Variable | Description | Type |
+| --- | --- | --- |
+| `2t` | 2 m air temperature | Surface (`levtype: sfc`) |
+| `sp` | Surface pressure | Surface |
+| `10u`, `10v` | 10 m wind components | Surface |
+| `msl` | Mean sea-level pressure | Surface |
+| `z` | Geopotential height | Pressure level (`levtype: pl`) at 10, 250, 500 and 1000 hPa |
+| `t` | Air temperature | Pressure level |
+| `q` | Specific humidity | Pressure level |
+| `u`, `v` | Wind components | Pressure level |
+| `cos_julian_day`, `sin_julian_day` | The encoded day of the year | Forcing. Anemoi calculates it |
+| `insolation` | Solar radiation at the top of the atmosphere | Forcing. Anemoi calculates it |
 
 ## Argo float data
 
-In-situ ocean observations are drawn from the [Argo](https://argo.ucsd.edu/) float programme, gridded onto the same 25 km EASE2 grid as the other datasets.
-Coverage begins on 1999-07-26, once enough floats were deployed to provide usable spatial coverage, and is sparser in the early years, with many missing dates before continuous daily coverage becomes available.
+The [Argo](https://argo.ucsd.edu/) programme supplies in-situ ocean observations. CryoCast grids them onto the 25 km EASE2 grid.
+The data starts on 1999-07-26. Before this date, there were not sufficient floats for usable spatial coverage.
+The early years have less coverage and many missing dates.
 
-The full-resolution datasets are detailed in:
+The full datasets are:
 
 - `cryocast/config/data/datasets/full_floatnorth_argo_25p0km_1999_2025_24h_v2.yaml`
 - `cryocast/config/data/datasets/full_floatsouth_argo_25p0km_1999_2025_24h_v2.yaml`
 
-and contain the following variables:
+They contain these variables:
 
-- `TEMP`: ocean temperature
-- `PSAL`: practical salinity
+| Variable | Description |
+| --- | --- |
+| `TEMP` | Ocean temperature |
+| `PSAL` | Practical salinity |
 
-Missing values (where no float profile is available at a grid cell) are filled with a sentinel value of `99` rather than left as `NaN`.
+If a grid cell has no float profile, its value is `99`, not `NaN`.
+
+### Find the missing Argo dates
+
+Some dates have no Argo data. Each new Argo dataset must list these dates. To find them:
+
+1. Add `ignore_missing_dates: true` to the `argo` source in the dataset file.
+2. Delete any earlier download of the dataset.
+3. Run this command:
+
+    ```bash
+    uv run cryocast datasets create --config-name <config that uses this dataset>
+    ```
+
+The command downloads the full dataset and skips the missing dates. At the end of each Argo dataset, it logs the missing dates.
