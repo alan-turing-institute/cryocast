@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
@@ -14,21 +14,27 @@ if TYPE_CHECKING:
 
 @runtime_checkable
 class SupportsDataContext(Protocol):
-    """Can be used by `DataContext.from_data_module` to build a `DataContext`."""
+    """Can be used by `DataContext.from_data_module` to build a `DataContext`.
 
-    @property
+    Most members are cached properties, to match `CommonDataModule`.
+    """
+
+    @cached_property
+    def datasets(self) -> Mapping[str, "SupportsMetadataInput"]: ...
+
+    @cached_property
     def hemisphere(self) -> Hemisphere: ...
 
-    @property
+    @cached_property
     def input_spaces(self) -> Sequence["DataSpace"]: ...
 
-    @property
+    @cached_property
     def latitudes(self) -> dict[str, list[float]]: ...
 
-    @property
+    @cached_property
     def longitudes(self) -> dict[str, list[float]]: ...
 
-    @property
+    @cached_property
     def mask_directory(self) -> Path: ...
 
     @property
@@ -37,13 +43,13 @@ class SupportsDataContext(Protocol):
     @property
     def n_history_steps(self) -> int: ...
 
-    @property
+    @cached_property
     def output_space(self) -> "DataSpace": ...
 
-    @property
+    @cached_property
     def target_variable_indices(self) -> list[int]: ...
 
-    @property
+    @cached_property
     def target_variables(self) -> list[str]: ...
 
 
