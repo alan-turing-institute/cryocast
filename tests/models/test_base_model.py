@@ -1,6 +1,6 @@
 import logging
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from unittest.mock import MagicMock
 
 import lightning
@@ -27,6 +27,7 @@ from cryocast.metrics import (
     SSIMPerForecastDay,
 )
 from cryocast.models import BaseModel, Persistence
+from cryocast.models.multistage import extract_stages
 from cryocast.types import Hemisphere, Metadata, ModelStepOutput, TensorNTCHW
 
 # The metrics configured by default, which also checks that the shipped config is valid
@@ -207,6 +208,8 @@ class TestBaseModel:
         assert model.checkpoint_epoch is None
         assert model.needs_future_inputs is False
         model.verify_single_stage_trainable()
+        with pytest.raises(TypeError, match="FakeDataModel model"):
+            extract_stages(model, cast("Any", None), cast("Any", None))
 
     def test_init_mask_dir_without_land_mask_does_not_raise(
         self, tmp_path: Path

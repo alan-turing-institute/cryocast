@@ -1,6 +1,6 @@
 import copy
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta
 from functools import cached_property
 from typing import Any, Literal, Self, cast
@@ -86,8 +86,8 @@ class DataSpace:
 class DataContext:
     """The model arguments that come from the data, not from the model config.
 
-    Use `dataclasses.replace` to make the context for a model that sees a different
-    part of the data, e.g. an encoder stage that reconstructs a single input.
+    Use `for_input` or `dataclasses.replace` to make the context for a model that sees
+    a different part of the data, e.g. an encoder stage that reconstructs one input.
     """
 
     hemisphere: Hemisphere | str
@@ -96,6 +96,7 @@ class DataContext:
     n_history_steps: int
     n_forecast_steps: int
     channel_names: Sequence[str] | None = None
+    input_channel_names: Mapping[str, Sequence[str]] = field(default_factory=dict)
     target_variable_indices: Sequence[int] | None = None
     mask_dir: str | None = None
     latitudes_fn: Callable[[], dict[str, list[float]]] | None = None
@@ -111,11 +112,19 @@ class DataContext:
             n_history_steps=data_module.n_history_steps,
             n_forecast_steps=data_module.n_forecast_steps,
             channel_names=data_module.target_variables,
+            input_channel_names={
+                name: dataset.variable_names
+                for name, dataset in data_module.datasets.items()
+            },
             target_variable_indices=data_module.target_variable_indices,
             mask_dir=str(data_module.mask_directory),
             latitudes_fn=lambda: data_module.latitudes,
             longitudes_fn=lambda: data_module.longitudes,
         )
+
+    def for_input(self, name: str) -> "DataContext":
+        """Make the context for a model that predicts the channels of one input."""
+        return replace(self, channel_names=self.input_channel_names[name])
 
     def to_kwargs(self) -> dict[str, Any]:
         """Return the context as `BaseModel` keyword arguments."""

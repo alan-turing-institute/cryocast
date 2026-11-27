@@ -8,18 +8,19 @@ from unittest.mock import MagicMock, call
 
 import pytest
 import torch
-from lightning.pytorch.callbacks import ModelCheckpoint
 from omegaconf import DictConfig, OmegaConf
 
-from cryocast.callbacks import MediaLoggingCallback, PredictionWriter
 from cryocast.model_service import ModelService
 from cryocast.model_service.checkpoints import CheckpointFile
+from cryocast.model_service.model_fitter import ModelFitter
 from cryocast.models import BaseModel, EncodeProcessDecode
+from cryocast.models.multistage import TrainingStage, extract_stages
 from cryocast.types import DataSpace
 
 if TYPE_CHECKING:
     from cryocast.models.multistage import DecoderStage, EncoderStage, ProcessorStage
 
+EXTRACT_STAGES = "cryocast.model_service.model_service.extract_stages"
 MAE_METRIC_CFG = {"name": "mae", "_target_": "cryocast.metrics.MAEPerForecastDay"}
 
 
@@ -27,6 +28,7 @@ class FakeCommonDataModule:
     def __init__(self, config: DictConfig) -> None:
         """Mock CommonDataModule."""
         self.config = config
+        self.datasets = {"input": SimpleNamespace(variable_names=["mock_var"])}
         self.hemisphere = "north"
         self.input_spaces = [DataSpace(5, "input", (20, 20))]
         self.latitudes = {"input": [0.0] * 400}
@@ -137,31 +139,63 @@ def _build_multistage_service(mask_dir: Path) -> ModelService:
     return service
 
 
-def _build_stages(service: ModelService) -> dict[str, BaseModel]:
-    """Build each stage of multistage training, without training it.
+def _build_stages(service: ModelService, *, last: str) -> dict[str, BaseModel]:
+    """Build each stage of multistage training in order, without training it.
+
+    Args:
+        service: The service with the model to train.
+        last: Name of the last stage to build.
 
     Returns:
-        The stages, by stage name.
+        The model of each stage, by stage name.
 
     """
-    stages: dict[str, BaseModel] = {}
+    models: dict[str, BaseModel] = {}
+    for stage in extract_stages(
+        service.model, service.data_context, service.training_context
+    ):
+        models[stage.name] = stage.build()
+        if stage.name == last:
+            break
+    return models
 
-    def record(stage: BaseModel, stage_name: str, **_kwargs: object) -> None:
-        stages[stage_name] = stage
 
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(service, "_fit_stage", record)
-        model = cast("EncodeProcessDecode", service.model)
-        service._train_stage_encoders(
-            model, train_cfg=DictConfig({}), checkpoint_dir=None
-        )
-        service._train_stage_decoder(
-            model, train_cfg=DictConfig({}), checkpoint_dir=None
-        )
-        service._train_stage_processor(
-            model, train_cfg=DictConfig({}), checkpoint_dir=None
-        )
-    return stages
+def _stage(name: str, *, resumable: bool = True) -> tuple[TrainingStage, MagicMock]:
+    """Return a stage and the fake model that it builds."""
+    model = MagicMock()
+    return TrainingStage(name, f"{name}_key", lambda: model, resumable), model
+
+
+def _staged_service(
+    *,
+    fit: MagicMock | None = None,
+    run_dir: Path | None = None,
+    train_config: dict[str, Any] | None = None,
+) -> ModelService:
+    """Build a ModelService around a fake model, to train in stages from `_stage`.
+
+    Patch `EXTRACT_STAGES` to give the stages.
+    """
+    service = ModelService.__new__(ModelService)
+    service.config_ = OmegaConf.create(
+        {
+            "loss": {},
+            "reporting": {"metrics": []},
+            "train": {"lr_scheduler": {}, "optimizer": {}, "scheduler": {}}
+            | (train_config or {}),
+        }
+    )
+    service.data_module_ = MagicMock()
+    service.fitter_ = MagicMock(fit=fit or MagicMock())
+    service.fitter_.build_run_directory.return_value = run_dir or Path()
+    service.model_ = MagicMock()
+    return service
+
+
+def _write_checkpoint(path: Path, state_dict: dict[str, torch.Tensor]) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    torch.save({"state_dict": state_dict}, path)
+    return path
 
 
 class TestModelService:
@@ -361,294 +395,6 @@ class TestModelService:
         assert service.config == cfg_model_service
         assert "Could not load the checkpoint configuration" in caplog.text
 
-    def test_build_run_directory_uses_wandb_sync_dir(self, tmp_path: Path) -> None:
-        service = ModelService.__new__(ModelService)
-        trainer = MagicMock()
-        wandb_run = SimpleNamespace(
-            _settings=SimpleNamespace(sync_dir=str(tmp_path / "wandb-run"))
-        )
-
-        with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(
-                "cryocast.model_service.model_service.get_wandb_run",
-                lambda _trainer: wandb_run,
-            )
-            result = service.build_run_directory(trainer)
-
-        assert result == tmp_path / "wandb-run"
-
-    def test_build_run_directory_generates_local_path_without_wandb(
-        self, tmp_path: Path
-    ) -> None:
-        service = ModelService.__new__(ModelService)
-        service.data_module_ = MagicMock()
-        service.data_module_.base_path = tmp_path
-        trainer = MagicMock()
-
-        with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(
-                "cryocast.model_service.model_service.get_wandb_run",
-                lambda _trainer: None,
-            )
-            mp.setattr(
-                "cryocast.model_service.model_service.get_timestamp",
-                lambda: "20260101-000000",
-            )
-            mp.setattr(
-                "cryocast.model_service.model_service.generate_id", lambda: "abc123"
-            )
-            result = service.build_run_directory(trainer)
-
-        expected = tmp_path / "training" / "local" / "run-20260101-000000-abc123"
-        assert result == expected
-
-    @pytest.mark.parametrize(
-        ("deterministic_enabled", "warn_only_enabled", "match"),
-        [(False, True, "deterministic"), (True, False, "warn_only")],
-        ids=["deterministic-mismatch", "warn-only-missing"],
-    )
-    def test_build_trainer_raises_on_deterministic_config_errors(
-        self, *, deterministic_enabled: bool, warn_only_enabled: bool, match: str
-    ) -> None:
-        service = ModelService.__new__(ModelService)
-        service.fully_deterministic = True
-        service.config_ = DictConfig({"unrelated": True})
-        config = DictConfig({"trainer": {}})
-        fake_trainer = MagicMock()
-
-        with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(
-                "cryocast.model_service.model_service.hydra.utils.instantiate",
-                lambda *_a, **_k: fake_trainer,
-            )
-            mp.setattr(
-                "cryocast.model_service.model_service.torch.are_deterministic_algorithms_enabled",
-                lambda: deterministic_enabled,
-            )
-            mp.setattr(
-                "cryocast.model_service.model_service.torch.is_deterministic_algorithms_warn_only_enabled",
-                lambda: warn_only_enabled,
-            )
-            with pytest.raises(ValueError, match=match):
-                service.build_trainer(config=config, project="train")
-
-    def test_build_trainer_warns_when_no_callbacks_or_loggers(
-        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
-    ) -> None:
-        service = ModelService.__new__(ModelService)
-        service.fully_deterministic = False
-        service.model_ = MagicMock()
-        service.data_module_ = MagicMock()
-        service.config_ = DictConfig({"model": {"name": "test_model"}})
-        config = DictConfig({"trainer": {}})
-
-        fake_trainer = MagicMock()
-        fake_trainer.callbacks = []
-        fake_trainer.is_global_zero = True
-
-        with (
-            pytest.MonkeyPatch.context() as mp,
-            caplog.at_level(
-                logging.WARNING, logger="cryocast.model_service.model_service"
-            ),
-        ):
-            mp.setattr(
-                "cryocast.model_service.model_service.hydra.utils.instantiate",
-                lambda *_a, **_k: fake_trainer,
-            )
-            mp.setattr(
-                "cryocast.model_service.model_service.torch.are_deterministic_algorithms_enabled",
-                lambda: False,
-            )
-            mp.setattr(
-                "cryocast.model_service.model_service.suggested_max_num_workers",
-                lambda _n: 1,
-            )
-            mp.setattr(
-                service, "build_run_directory", lambda _trainer: tmp_path / "run"
-            )
-            mp.setattr(
-                "cryocast.model_service.model_service.get_wandb_run",
-                lambda _trainer: None,
-            )
-            service.build_trainer(config=config, project="train")
-
-        assert "No callbacks have been set" in caplog.text
-        assert "No loggers have been set" in caplog.text
-
-    def test_build_trainer_configures_run_directory_and_callbacks(
-        self, tmp_path: Path
-    ) -> None:
-        """Wire up workers, the run directory, and per-callback prefix/dirpath."""
-        service = ModelService.__new__(ModelService)
-        service.fully_deterministic = False
-        service.model_ = MagicMock()
-        service.data_module_ = MagicMock()
-        service.config_ = DictConfig({"model": {"name": "test_model"}})
-        config = DictConfig({"trainer": {}})
-
-        plotting_callback = MagicMock(spec=MediaLoggingCallback)
-        checkpoint_callback = MagicMock(spec=ModelCheckpoint)
-        enabled_prediction_writer = PredictionWriter(enabled=True)
-        disabled_prediction_writer = PredictionWriter(enabled=False)
-
-        fake_trainer = MagicMock()
-        fake_trainer.callbacks = [
-            plotting_callback,
-            checkpoint_callback,
-            enabled_prediction_writer,
-            disabled_prediction_writer,
-        ]
-        fake_trainer.num_devices = 1
-        fake_trainer.is_global_zero = True
-
-        run_dir = tmp_path / "run"
-
-        with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(
-                "cryocast.model_service.model_service.hydra.utils.instantiate",
-                lambda *_a, **_k: fake_trainer,
-            )
-            mp.setattr(
-                "cryocast.model_service.model_service.torch.are_deterministic_algorithms_enabled",
-                lambda: False,
-            )
-            mp.setattr(
-                "cryocast.model_service.model_service.suggested_max_num_workers",
-                lambda _n: 4,
-            )
-            mp.setattr(service, "build_run_directory", lambda _trainer: run_dir)
-            mp.setattr(
-                "cryocast.model_service.model_service.get_wandb_run",
-                lambda _trainer: None,
-            )
-            result = service.build_trainer(
-                config=config, project="train", job_stage="processor"
-            )
-
-        service.data_module_.assign_workers.assert_called_once_with(4)
-        assert (run_dir / "files" / "model_config.yaml").exists()
-        assert plotting_callback.prefix == "processor"
-        assert checkpoint_callback.dirpath == str(run_dir / "checkpoints")
-        assert (
-            enabled_prediction_writer.output_path
-            == run_dir / "files" / "predictions.nc"
-        )
-        assert enabled_prediction_writer.mask_dir == service.data_module_.mask_directory
-        assert disabled_prediction_writer.output_path is None
-        assert disabled_prediction_writer.mask_dir is None
-        assert result is fake_trainer
-
-    def test_build_trainer_wires_wandb_logger_and_saves_config_to_wandb(
-        self, tmp_path: Path
-    ) -> None:
-        """Instantiate a WandbLogger with job_type/project and push the config to W&B."""
-        service = ModelService.__new__(ModelService)
-        service.fully_deterministic = False
-        service.model_ = MagicMock()
-        service.data_module_ = MagicMock()
-        service.config_ = DictConfig(
-            {
-                "model": {"name": "test_model"},
-                "reporting": {
-                    "loggers": {
-                        "wandb": {"_target_": "lightning.pytorch.loggers.WandbLogger"},
-                        "csv": {"_target_": "lightning.pytorch.loggers.CSVLogger"},
-                    },
-                },
-            }
-        )
-        config = DictConfig({"trainer": {}})
-
-        fake_trainer = MagicMock()
-        fake_trainer.callbacks = []
-        fake_trainer.num_devices = 1
-        fake_trainer.is_global_zero = True
-
-        run_dir = tmp_path / "run"
-        wandb_logger = MagicMock()
-        csv_logger = MagicMock()
-        wandb_run = MagicMock()
-
-        def fake_instantiate(cfg: DictConfig, **_kwargs: object) -> MagicMock:
-            target = cfg.get("_target_", "")
-            if target.endswith("WandbLogger"):
-                return wandb_logger
-            if target.endswith("CSVLogger"):
-                return csv_logger
-            return fake_trainer
-
-        with pytest.MonkeyPatch.context() as mp:
-            mock_instantiate = MagicMock(side_effect=fake_instantiate)
-            mp.setattr(
-                "cryocast.model_service.model_service.hydra.utils.instantiate",
-                mock_instantiate,
-            )
-            mp.setattr(
-                "cryocast.model_service.model_service.torch.are_deterministic_algorithms_enabled",
-                lambda: False,
-            )
-            mp.setattr(
-                "cryocast.model_service.model_service.suggested_max_num_workers",
-                lambda _n: 1,
-            )
-            mp.setattr(service, "build_run_directory", lambda _trainer: run_dir)
-            mp.setattr(
-                "cryocast.model_service.model_service.get_wandb_run",
-                lambda _trainer: wandb_run,
-            )
-            service.build_trainer(config=config, project="train")
-
-        wandb_call = next(
-            call
-            for call in mock_instantiate.call_args_list
-            if call.args[0].get("_target_", "").endswith("WandbLogger")
-        )
-        assert wandb_call.kwargs == {
-            "job_type": "single-stage",
-            "project": "train",
-            "_convert_": "all",
-        }
-
-        csv_call = next(
-            call
-            for call in mock_instantiate.call_args_list
-            if call.args[0].get("_target_", "").endswith("CSVLogger")
-        )
-        assert csv_call.kwargs == {}
-
-        model_config_path = run_dir / "files" / "model_config.yaml"
-        wandb_run.save.assert_called_once_with(
-            model_config_path, base_path=model_config_path.parent, policy="now"
-        )
-        defined_metrics = {c.args[0] for c in wandb_run.define_metric.call_args_list}
-        assert defined_metrics == {"train_loss", "validation_loss", "test_loss"}
-
-    def test_config_merging_applies_stage_overrides(self) -> None:
-        """Merge stage-specific values over the common training configuration."""
-        service = ModelService.__new__(ModelService)
-        service.config_ = OmegaConf.create(
-            {
-                "train": {
-                    "optimizer": {"lr": 0.001, "weight_decay": 0.01},
-                    "trainer": {"max_epochs": 20, "accelerator": "auto"},
-                    "multistage": {
-                        "processor": {
-                            "optimizer": {"lr": 0.01},
-                            "trainer": {"max_epochs": 3},
-                        }
-                    },
-                }
-            }
-        )
-
-        merged = service._merged_config("processor")
-
-        assert merged["optimizer"]["lr"] == 0.01
-        assert merged["optimizer"]["weight_decay"] == 0.01
-        assert merged["trainer"]["max_epochs"] == 3
-        assert merged["trainer"]["accelerator"] == "auto"
-
     def test_config_raises_when_not_initialised(self) -> None:
         service = ModelService.__new__(ModelService)
         service.config_ = DictConfig({})
@@ -678,6 +424,22 @@ class TestModelService:
         assert first is second
         mock_data_module_cls.assert_called_once_with(cfg_model_service)
 
+    def test_fitter_lazily_constructs_and_caches(self) -> None:
+        """Build the fitter once from the config and data module, then reuse it."""
+        service = ModelService.__new__(ModelService)
+        service.config_ = DictConfig({"train": {}})
+        service.data_module_ = MagicMock()
+        service.fitter_ = None
+        service.fully_deterministic = True
+
+        first = service.fitter
+        second = service.fitter
+
+        assert first is second
+        assert first.config is service.config_
+        assert first.data_module is service.data_module_
+        assert first.fully_deterministic is True
+
     def test_evaluate_runs_trainer_test(self) -> None:
         service = ModelService.__new__(ModelService)
         service.config_ = DictConfig({"evaluate": {"trainer": {}}})
@@ -685,10 +447,9 @@ class TestModelService:
         service.data_module_ = MagicMock()
         trainer = MagicMock()
 
-        with pytest.MonkeyPatch.context() as mp:
-            mock_build_trainer = MagicMock(return_value=trainer)
-            mp.setattr(service, "build_trainer", mock_build_trainer)
-            service.evaluate()
+        mock_build_trainer = MagicMock(return_value=trainer)
+        service.fitter_ = MagicMock(build_trainer=mock_build_trainer)
+        service.evaluate()
 
         mock_build_trainer.assert_called_once_with(
             config=service.config_["evaluate"], project="evaluate"
@@ -696,113 +457,6 @@ class TestModelService:
         trainer.test.assert_called_once_with(
             model=service.model_, datamodule=service.data_module_
         )
-
-    @pytest.mark.parametrize(
-        "include_loss", [True, False], ids=["with-loss", "no-loss"]
-    )
-    def test_fit_configures_model_and_runs_trainer_fit(
-        self, tmp_path: Path, *, include_loss: bool
-    ) -> None:
-        """Apply the training config to the model and delegate to trainer.fit()."""
-        service = ModelService.__new__(ModelService)
-        model = MagicMock()
-        service.model_ = model
-        service.data_module_ = MagicMock()
-        config_dict = {
-            "optimizer": "optimizer_cfg",
-            "scheduler": "scheduler_cfg",
-            "lr_scheduler": "lr_scheduler_cfg",
-        }
-        if include_loss:
-            config_dict["loss"] = "loss_cfg"
-        config = DictConfig(config_dict)
-
-        trainer = MagicMock()
-        trainer.max_epochs = 5
-        trainer.num_devices = 1
-        path = tmp_path / "model.ckpt"
-        path.write_text("checkpoint")
-        checkpoint_file = CheckpointFile(path)
-
-        with pytest.MonkeyPatch.context() as mp:
-            mock_build_trainer = MagicMock(return_value=trainer)
-            mp.setattr(service, "build_trainer", mock_build_trainer)
-            mp.setattr(
-                "cryocast.model_service.model_service.torch.cuda.is_available",
-                lambda: False,
-            )
-            mp.setattr(
-                "cryocast.model_service.model_service.torch.mps.is_available",
-                lambda: False,
-            )
-            mp.setattr(
-                "cryocast.model_service.model_service.torch.xpu.is_available",
-                lambda: False,
-            )
-            result = service._fit(
-                config=config, job_stage="processor", checkpoint_file=checkpoint_file
-            )
-
-        assert model.optimizer_cfg == "optimizer_cfg"
-        assert model.scheduler_cfg == "scheduler_cfg"
-        assert model.lr_scheduler_cfg == "lr_scheduler_cfg"
-        if include_loss:
-            assert model.loss_cfg == "loss_cfg"
-        mock_build_trainer.assert_called_once_with(
-            config=config, job_stage="processor", project="train"
-        )
-        trainer.fit.assert_called_once_with(
-            model=model,
-            datamodule=service.data_module_,
-            ckpt_path=checkpoint_file.path,
-            weights_only=True,
-        )
-        assert result is trainer
-
-    def test_fit_clears_device_caches_when_available(self) -> None:
-        """Release cached device memory on every backend that reports itself available."""
-        service = ModelService.__new__(ModelService)
-        service.model_ = MagicMock()
-        service.data_module_ = MagicMock()
-        config = DictConfig({"optimizer": "o", "scheduler": "s", "lr_scheduler": "l"})
-        trainer = MagicMock()
-        trainer.max_epochs = 1
-        trainer.num_devices = 1
-
-        with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(service, "build_trainer", MagicMock(return_value=trainer))
-            mp.setattr(
-                "cryocast.model_service.model_service.torch.cuda.is_available",
-                lambda: True,
-            )
-            mp.setattr(
-                "cryocast.model_service.model_service.torch.mps.is_available",
-                lambda: True,
-            )
-            mp.setattr(
-                "cryocast.model_service.model_service.torch.xpu.is_available",
-                lambda: True,
-            )
-            mock_cuda_empty = MagicMock()
-            mock_mps_empty = MagicMock()
-            mock_xpu_empty = MagicMock()
-            mp.setattr(
-                "cryocast.model_service.model_service.torch.cuda.empty_cache",
-                mock_cuda_empty,
-            )
-            mp.setattr(
-                "cryocast.model_service.model_service.torch.mps.empty_cache",
-                mock_mps_empty,
-            )
-            mp.setattr(
-                "cryocast.model_service.model_service.torch.xpu.empty_cache",
-                mock_xpu_empty,
-            )
-            service._fit(config=config)
-
-        mock_cuda_empty.assert_called_once_with()
-        mock_mps_empty.assert_called_once_with()
-        mock_xpu_empty.assert_called_once_with()
 
     @pytest.mark.parametrize(
         ("stage", "expected"),
@@ -823,10 +477,11 @@ class TestModelService:
         """
         service = _build_multistage_service(tmp_path)
         stage_model = (
-            service.model if stage == "full" else _build_stages(service)[stage]
+            service.model
+            if stage == "full"
+            else _build_stages(service, last=stage)[stage]
         )
         data_module = MagicMock()
-        service.data_module_ = data_module
         config = DictConfig({"optimizer": "o", "scheduler": "s", "lr_scheduler": "l"})
         trainer = MagicMock(max_epochs=1, num_devices=1)
         # Record the calls made before training starts
@@ -835,43 +490,46 @@ class TestModelService:
             data_module.configure_future_inputs.call_args_list
         )
 
+        fitter = ModelFitter(service.config, data_module)
+
         with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(service, "build_trainer", MagicMock(return_value=trainer))
+            mp.setattr(fitter, "build_trainer", MagicMock(return_value=trainer))
             for backend in ("cuda", "mps", "xpu"):
                 mp.setattr(
-                    f"cryocast.model_service.model_service.torch.{backend}.is_available",
+                    f"cryocast.model_service.model_fitter.torch.{backend}.is_available",
                     lambda: False,
                 )
-            service._fit(model=stage_model, config=config, job_stage=stage)
+            fitter.fit(stage_model, config=config, job_stage=stage)
 
         assert calls_before_fit == [call(include=expected)]
 
     def test_train_single_stage_encode_process_decode(self) -> None:
         service = ModelService.__new__(ModelService)
         service.model_ = MagicMock(spec=EncodeProcessDecode)
-        service.model_.decoder = MagicMock(frozen=False)
         service.config_ = DictConfig({"train": "train_config"})
         service.checkpoint_file = None
 
-        with pytest.MonkeyPatch.context() as mp:
-            mock_fit = MagicMock()
-            mp.setattr(service, "_fit", mock_fit)
-            service.train()
+        mock_fit = MagicMock()
+        service.fitter_ = MagicMock(fit=mock_fit)
+        service.train()
 
-        mock_fit.assert_called_once_with(config="train_config", checkpoint_file=None)
+        mock_fit.assert_called_once_with(
+            service.model_, config="train_config", checkpoint_file=None
+        )
 
-    def test_train_single_stage_rejects_frozen_decoder(self) -> None:
+    def test_train_single_stage_rejects_untrainable_model(self) -> None:
         service = ModelService.__new__(ModelService)
         service.model_ = MagicMock(spec=EncodeProcessDecode)
-        service.model_.decoder = MagicMock(frozen=True)
+        service.model_.verify_single_stage_trainable.side_effect = ValueError(
+            "decoder is frozen"
+        )
         service.config_ = DictConfig({"train": "train_config"})
         service.checkpoint_file = None
 
-        with pytest.MonkeyPatch.context() as mp:
-            mock_fit = MagicMock()
-            mp.setattr(service, "_fit", mock_fit)
-            with pytest.raises(ValueError, match="decoder is frozen"):
-                service.train()
+        mock_fit = MagicMock()
+        service.fitter_ = MagicMock(fit=mock_fit)
+        with pytest.raises(ValueError, match="decoder is frozen"):
+            service.train()
 
         mock_fit.assert_not_called()
 
@@ -881,82 +539,13 @@ class TestModelService:
         service.config_ = DictConfig({"train": "train_config"})
         service.checkpoint_file = None
 
-        with pytest.MonkeyPatch.context() as mp:
-            mock_fit = MagicMock()
-            mp.setattr(service, "_fit", mock_fit)
-            service.train()
+        mock_fit = MagicMock()
+        service.fitter_ = MagicMock(fit=mock_fit)
+        service.train()
 
-        mock_fit.assert_called_once_with(config="train_config", checkpoint_file=None)
-
-    def test_save_stage_checkpoint_saves_when_no_best_checkpoint(
-        self, tmp_path: Path
-    ) -> None:
-        """Save a deterministic stage checkpoint when callbacks have no best path."""
-        service = ModelService.__new__(ModelService)
-        trainer = MagicMock()
-        trainer.current_epoch = 4
-        trainer.global_step = 17
-        trainer.checkpoint_callbacks = []
-        trainer.is_global_zero = True
-
-        def save_checkpoint(path: Path, **_kwargs: object) -> None:
-            path.parent.mkdir(parents=True)
-            path.write_text("checkpoint")
-
-        trainer.save_checkpoint.side_effect = save_checkpoint
-        run_dir = tmp_path / "run"
-
-        with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(service, "build_run_directory", lambda _trainer: run_dir)
-            result = service._save_stage_checkpoint(trainer, "processor")
-
-        expected = run_dir / "checkpoints" / "processor.epoch=4-step=17.ckpt"
-        trainer.save_checkpoint.assert_called_once_with(expected, weights_only=False)
-        assert result == CheckpointFile(expected)
-
-    def test_save_stage_checkpoint_moves_single_best_checkpoint(
-        self, tmp_path: Path
-    ) -> None:
-        """Move one callback-selected best checkpoint to the stage checkpoint path."""
-        service = ModelService.__new__(ModelService)
-        run_dir = tmp_path / "run"
-        (run_dir / "checkpoints").mkdir(parents=True)
-        best_path = tmp_path / "best.ckpt"
-        best_path.write_text("checkpoint")
-
-        trainer = MagicMock()
-        trainer.current_epoch = 2
-        trainer.global_step = 8
-        trainer.is_global_zero = True
-        trainer.checkpoint_callbacks = [SimpleNamespace(best_model_path=str(best_path))]
-
-        with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(service, "build_run_directory", lambda _trainer: run_dir)
-            result = service._save_stage_checkpoint(trainer, "decoder")
-
-        expected = run_dir / "checkpoints" / "decoder.best.ckpt"
-        assert result == CheckpointFile(expected)
-        assert expected.read_text() == "checkpoint"
-        trainer.save_checkpoint.assert_not_called()
-        trainer.strategy.barrier.assert_called_once_with()
-
-    def test_save_stage_checkpoint_rejects_multiple_best_paths(
-        self, tmp_path: Path
-    ) -> None:
-        """Reject ambiguous checkpoint selection from multiple callbacks."""
-        service = ModelService.__new__(ModelService)
-        trainer = MagicMock()
-        trainer.current_epoch = 1
-        trainer.global_step = 2
-        trainer.checkpoint_callbacks = [
-            SimpleNamespace(best_model_path=str(tmp_path / "a.ckpt")),
-            SimpleNamespace(best_model_path=str(tmp_path / "b.ckpt")),
-        ]
-
-        with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(service, "build_run_directory", lambda _trainer: tmp_path)
-            with pytest.raises(ValueError, match="2 checkpoints"):
-                service._save_stage_checkpoint(trainer, "encoder")
+        mock_fit.assert_called_once_with(
+            service.model_, config="train_config", checkpoint_file=None
+        )
 
     def test_train_resumes_from_loaded_checkpoint(self, tmp_path: Path) -> None:
         """Resume training from the checkpoint that the model was loaded from."""
@@ -968,62 +557,198 @@ class TestModelService:
         checkpoint_file = CheckpointFile(path)
         service.checkpoint_file = checkpoint_file
 
-        with pytest.MonkeyPatch.context() as mp:
-            mock_fit = MagicMock()
-            mp.setattr(service, "_fit", mock_fit)
-            service.train()
+        mock_fit = MagicMock()
+        service.fitter_ = MagicMock(fit=mock_fit)
+        service.train()
 
         mock_fit.assert_called_once_with(
-            config="train_config", checkpoint_file=checkpoint_file
+            service.model_, config="train_config", checkpoint_file=checkpoint_file
         )
 
-    def test_train_multistage_rejects_non_encode_process_decode_model(self) -> None:
-        service = ModelService.__new__(ModelService)
-        service.model_ = MagicMock()
+    def test_model_gives_the_extract_stages(self, tmp_path: Path) -> None:
+        """Train each encoder, the decoder and the processor, then finetune."""
+        service = _build_multistage_service(tmp_path)
 
-        with pytest.raises(TypeError, match="EncodeProcessDecode"):
-            service.train_multistage()
+        stages = extract_stages(
+            service.model, service.data_context, service.training_context
+        )
 
-    def test_train_multistage_orchestrates_all_stages(self, tmp_path: Path) -> None:
-        """Chain encoders -> decoder -> processor -> finetune with merged configs."""
-        service = ModelService.__new__(ModelService)
-        service.model_ = MagicMock(spec=EncodeProcessDecode)
-        final_trainer = MagicMock()
-        stage_order: list[str] = []
+        assert [
+            (stage.name, stage.config_key, stage.resumable) for stage in stages
+        ] == [
+            ("encoder-sic", "encoders", True),
+            ("decoder", "decoder", True),
+            ("processor", "processor", True),
+            ("finetune", "finetune", False),
+        ]
 
-        def train_stage(name: str) -> MagicMock:
-            def record(*_args: object, **_kwargs: object) -> MagicMock | None:
-                stage_order.append(name)
-                return final_trainer if name == "finetune" else None
+    def test_merged_config_applies_stage_overrides(self) -> None:
+        """Merge stage-specific values over the common training configuration."""
+        service = _staged_service(
+            train_config={
+                "optimizer": {"lr": 0.001, "weight_decay": 0.01},
+                "trainer": {"max_epochs": 20, "accelerator": "auto"},
+                "multistage": {
+                    "processor": {
+                        "optimizer": {"lr": 0.01},
+                        "trainer": {"max_epochs": 3},
+                    }
+                },
+            },
+        )
 
-            return MagicMock(side_effect=record)
+        merged = service._merged_config("processor")
+
+        assert merged["optimizer"]["lr"] == 0.01
+        assert merged["optimizer"]["weight_decay"] == 0.01
+        assert merged["trainer"]["max_epochs"] == 3
+        assert merged["trainer"]["accelerator"] == "auto"
+
+    def test_train_multistage_trains_each_stage_and_loads_its_best_weights(
+        self, tmp_path: Path
+    ) -> None:
+        """Train the stages in order, then load each saved checkpoint into its model."""
+        trainers = [MagicMock(), MagicMock()]
+        fit = MagicMock(side_effect=trainers)
+        (first, first_model), (second, second_model) = _stage("a"), _stage("b")
+        service = _staged_service(fit=fit)
+        weights = {"a": torch.zeros(1), "b": torch.ones(1)}
+        paths = {
+            name: _write_checkpoint(tmp_path / f"{name}.ckpt", {"w": value})
+            for name, value in weights.items()
+        }
 
         with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(service, "_merged_config", lambda name: f"merged_{name}")
-            mocks = {
-                name: train_stage(name)
-                for name in ("encoders", "decoder", "processor", "finetune")
-            }
-            for name, mock in mocks.items():
-                mp.setattr(service, f"_train_stage_{name}", mock)
-            result = service.train_multistage(checkpoint_dir=tmp_path)
-
-        assert stage_order == ["encoders", "decoder", "processor", "finetune"]
-        for name in ("encoders", "decoder", "processor"):
-            mocks[name].assert_called_once_with(
-                service.model_, train_cfg=f"merged_{name}", checkpoint_dir=tmp_path
+            mp.setattr(EXTRACT_STAGES, lambda *_args: [first, second])
+            mp.setattr(service, "_merged_config", lambda key: f"merged_{key}")
+            mock_save = MagicMock(
+                side_effect=lambda _trainer, name: CheckpointFile(paths[name])
             )
-        mocks["finetune"].assert_called_once_with(
-            service.model_, train_cfg="merged_finetune"
+            mp.setattr(service, "_save_stage_checkpoint", mock_save)
+            result = service.train_multistage()
+
+        assert fit.call_args_list == [
+            call(first_model, config="merged_a_key", job_stage="a"),
+            call(second_model, config="merged_b_key", job_stage="b"),
+        ]
+        assert mock_save.call_args_list == [
+            call(trainers[0], "a"),
+            call(trainers[1], "b"),
+        ]
+        for name, model in (("a", first_model), ("b", second_model)):
+            (state_dict,), _ = model.load_state_dict.call_args
+            torch.testing.assert_close(state_dict, {"w": weights[name]})
+        assert result is trainers[1]
+
+    def test_train_multistage_resumes_only_resumable_stages(
+        self, tmp_path: Path
+    ) -> None:
+        """Load a resumable stage from its checkpoint, but always train the others."""
+        trainer = MagicMock()
+        fit = MagicMock(return_value=trainer)
+        resumable, resumable_model = _stage("a")
+        always, always_model = _stage("b", resumable=False)
+        service = _staged_service(fit=fit)
+        checkpoint_dir = tmp_path / "checkpoints"
+        for name in ("a.epoch=1-step=2", "a.epoch=3-step=4", "b.epoch=1-step=2"):
+            _write_checkpoint(checkpoint_dir / f"{name}.ckpt", {"w": torch.zeros(1)})
+        saved = _write_checkpoint(tmp_path / "saved.ckpt", {"w": torch.ones(1)})
+
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(EXTRACT_STAGES, lambda *_args: [resumable, always])
+            mock_save = MagicMock(return_value=CheckpointFile(saved))
+            mp.setattr(service, "_save_stage_checkpoint", mock_save)
+            result = service.train_multistage(checkpoint_dir=checkpoint_dir)
+
+        fit.assert_called_once_with(
+            always_model, config=service._merged_config("b_key"), job_stage="b"
         )
-        assert result is final_trainer
+        resumable_model.load_state_dict.assert_called_once()
+        always_model.load_state_dict.assert_called_once()
+        torch.testing.assert_close(
+            always_model.load_state_dict.call_args.args[0], {"w": torch.ones(1)}
+        )
+        assert result is trainer
+
+    def test_train_multistage_raises_if_no_stage_trained(self, tmp_path: Path) -> None:
+        stage, _ = _stage("a")
+        service = _staged_service()
+        _write_checkpoint(tmp_path / "a.epoch=1-step=2.ckpt", {"w": torch.zeros(1)})
+
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(EXTRACT_STAGES, lambda *_args: [stage])
+            with pytest.raises(ValueError, match="No stage trained"):
+                service.train_multistage(checkpoint_dir=tmp_path)
+
+    def test_save_stage_checkpoint_saves_when_no_best_checkpoint(
+        self, tmp_path: Path
+    ) -> None:
+        """Save a deterministic stage checkpoint when callbacks have no best path."""
+        run_dir = tmp_path / "run"
+        trainer = MagicMock()
+        trainer.current_epoch = 4
+        trainer.global_step = 17
+        trainer.checkpoint_callbacks = []
+        trainer.is_global_zero = True
+
+        def save_checkpoint(path: Path, **_kwargs: object) -> None:
+            path.parent.mkdir(parents=True)
+            path.write_text("checkpoint")
+
+        trainer.save_checkpoint.side_effect = save_checkpoint
+        service = _staged_service(run_dir=run_dir)
+
+        result = service._save_stage_checkpoint(trainer, "processor")
+
+        expected = run_dir / "checkpoints" / "processor.epoch=4-step=17.ckpt"
+        trainer.save_checkpoint.assert_called_once_with(expected, weights_only=False)
+        assert result == CheckpointFile(expected)
+
+    def test_save_stage_checkpoint_moves_single_best_checkpoint(
+        self, tmp_path: Path
+    ) -> None:
+        """Move one callback-selected best checkpoint to the stage checkpoint path."""
+        run_dir = tmp_path / "run"
+        (run_dir / "checkpoints").mkdir(parents=True)
+        best_path = tmp_path / "best.ckpt"
+        best_path.write_text("checkpoint")
+        trainer = MagicMock()
+        trainer.current_epoch = 2
+        trainer.global_step = 8
+        trainer.is_global_zero = True
+        trainer.checkpoint_callbacks = [SimpleNamespace(best_model_path=str(best_path))]
+        service = _staged_service(run_dir=run_dir)
+
+        result = service._save_stage_checkpoint(trainer, "decoder")
+
+        expected = run_dir / "checkpoints" / "decoder.best.ckpt"
+        assert result == CheckpointFile(expected)
+        assert expected.read_text() == "checkpoint"
+        trainer.save_checkpoint.assert_not_called()
+        trainer.strategy.barrier.assert_called_once_with()
+
+    def test_save_stage_checkpoint_rejects_multiple_best_paths(
+        self, tmp_path: Path
+    ) -> None:
+        """Reject ambiguous checkpoint selection from multiple callbacks."""
+        trainer = MagicMock()
+        trainer.current_epoch = 1
+        trainer.global_step = 2
+        trainer.checkpoint_callbacks = [
+            SimpleNamespace(best_model_path=str(tmp_path / "a.ckpt")),
+            SimpleNamespace(best_model_path=str(tmp_path / "b.ckpt")),
+        ]
+        service = _staged_service(run_dir=tmp_path)
+
+        with pytest.raises(ValueError, match="2 checkpoints"):
+            service._save_stage_checkpoint(trainer, "encoder")
 
     def test_stages_share_modules_with_the_full_model(self, tmp_path: Path) -> None:
         """Each stage trains modules of the full model, and freezes the others."""
         service = _build_multistage_service(tmp_path)
         model = cast("EncodeProcessDecode", service.model)
 
-        stages = _build_stages(service)
+        stages = _build_stages(service, last="processor")
 
         assert list(stages) == ["encoder-sic", "decoder", "processor"]
         encoder_stage = cast("EncoderStage", stages["encoder-sic"])
@@ -1044,43 +769,36 @@ class TestModelService:
         assert model.finaliser.frozen
         assert all(p.requires_grad for p in model.processor.parameters())
 
-    @pytest.mark.parametrize("existing_checkpoint", [False, True])
-    def test_fit_stage_loads_weights_into_the_full_model(
-        self, tmp_path: Path, *, existing_checkpoint: bool
+    def test_trained_stage_weights_load_into_the_full_model(
+        self, tmp_path: Path
     ) -> None:
-        """Load the best weights after training, or an existing stage checkpoint."""
+        """Load the best weights of a stage into the modules of the full model."""
         service = _build_multistage_service(tmp_path)
         model = cast("EncodeProcessDecode", service.model)
-        stage = _build_stages(service)["decoder"]
+        stage = next(
+            stage
+            for stage in extract_stages(
+                model, service.data_context, service.training_context
+            )
+            if stage.name == "decoder"
+        )
         expected = {
             key: value + 0.5 if value.is_floating_point() else value
-            for key, value in stage.state_dict().items()
+            for key, value in stage.build().state_dict().items()
         }
         path = tmp_path / "decoder.epoch=2-step=10.ckpt"
         torch.save({"state_dict": expected}, path)
-        trainer = MagicMock()
-        train_cfg = DictConfig({"lr": 1})
+        service.fitter_ = MagicMock()
 
         with pytest.MonkeyPatch.context() as mp:
-            mock_fit = MagicMock(return_value=trainer)
-            mock_save = MagicMock(return_value=CheckpointFile(path))
-            mp.setattr(service, "_fit", mock_fit)
-            mp.setattr(service, "_save_stage_checkpoint", mock_save)
-            service._fit_stage(
-                stage,
-                "decoder",
-                train_cfg=train_cfg,
-                checkpoint_dir=tmp_path if existing_checkpoint else None,
+            mp.setattr(EXTRACT_STAGES, lambda *_args: [stage])
+            mp.setattr(
+                service,
+                "_save_stage_checkpoint",
+                MagicMock(return_value=CheckpointFile(path)),
             )
+            service.train_multistage()
 
-        if existing_checkpoint:
-            mock_fit.assert_not_called()
-            mock_save.assert_not_called()
-        else:
-            mock_fit.assert_called_once_with(
-                model=stage, config=train_cfg, job_stage="decoder"
-            )
-            mock_save.assert_called_once_with(trainer, "decoder")
         torch.testing.assert_close(
             model.decoder.state_dict(),
             {
@@ -1090,26 +808,14 @@ class TestModelService:
             },
         )
 
-    def test_train_stage_finetune_unfreezes_the_model_and_fits(
-        self, tmp_path: Path
-    ) -> None:
+    def test_finetune_stage_unfreezes_the_model(self, tmp_path: Path) -> None:
         """Finetune trains every module that the training objective can train."""
         service = _build_multistage_service(tmp_path)
         model = cast("EncodeProcessDecode", service.model)
-        _build_stages(service)
-        trainer = MagicMock()
-        train_cfg = DictConfig({"lr": 1})
 
-        with pytest.MonkeyPatch.context() as mp:
-            mock_fit = MagicMock(return_value=trainer)
-            mock_save = MagicMock()
-            mp.setattr(service, "_fit", mock_fit)
-            mp.setattr(service, "_save_stage_checkpoint", mock_save)
-            result = service._train_stage_finetune(model, train_cfg=train_cfg)
+        stages = _build_stages(service, last="finetune")
 
-        mock_fit.assert_called_once_with(config=train_cfg, job_stage="finetune")
-        mock_save.assert_called_once_with(trainer, "finetune")
-        assert result is trainer
+        assert stages["finetune"] is model
         assert not model.encoders.frozen
         assert all(p.requires_grad for p in model.encoders.parameters())
         assert all(encoder.training for encoder in model.encoders)
@@ -1119,13 +825,15 @@ class TestModelService:
         assert model.finaliser.frozen
 
     @pytest.mark.parametrize("seed", [0, 99, 123], ids=lambda s: f"seed-{s}")
-    def test_train_stage_finetune_preserves_latent_loss(
+    def test_finetune_stage_preserves_latent_loss(
         self, tmp_path: Path, seed: int
     ) -> None:
         """The same diffusion randomness must give the same loss across the handover."""
         service = _build_multistage_service(tmp_path)
         model = cast("EncodeProcessDecode", service.model)
-        processor_stage = cast("ProcessorStage", _build_stages(service)["processor"])
+        processor_stage = cast(
+            "ProcessorStage", _build_stages(service, last="processor")["processor"]
+        )
         future_sic = torch.rand(2, 2, 1, 16, 16)
         batch = {
             "sic": torch.rand(2, 2, 1, 16, 16),
@@ -1145,10 +853,10 @@ class TestModelService:
                 return module.training_step(batch, 0).loss
 
         expected = loss(processor_stage)
-        with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(service, "_fit", MagicMock())
-            mp.setattr(service, "_save_stage_checkpoint", MagicMock())
-            service._train_stage_finetune(model, train_cfg=DictConfig({}))
+        finetune = extract_stages(
+            model, service.data_context, service.training_context
+        )[-1]
+        finetune.build()
 
         # The auxiliary losses are off by default, so both losses are the latent loss
         finetune_loss = loss(model)

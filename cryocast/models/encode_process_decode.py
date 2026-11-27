@@ -27,6 +27,7 @@ from .base_model import BaseModel
 if TYPE_CHECKING:
     from torch.nn.modules.module import _IncompatibleKeys
 
+
 log = logging.getLogger(__name__)
 
 
@@ -125,7 +126,9 @@ class EncodeProcessDecode(BaseModel):
             )
         )
 
-        # Add a decoder
+        # Add a decoder. Keep its config, so that multistage training can make a
+        # disposable decoder for each encoder stage.
+        self.decoder_cfg = None if isinstance(decoder, BaseDecoder) else decoder
         self.decoder: BaseDecoder = (
             decoder
             if isinstance(decoder, BaseDecoder)
@@ -216,6 +219,24 @@ class EncodeProcessDecode(BaseModel):
         super().unfreeze()
         self.objective.freeze_untrainable(self)
         return self
+
+    @override
+    def verify_single_stage_trainable(self) -> None:
+        """Raise an error if the decoder is frozen.
+
+        Raises:
+            ValueError: If the training objective cannot train the decoder.
+
+        """
+        if self.decoder.frozen:
+            msg = (
+                "The decoder is frozen, so single-stage training cannot train it. "
+                "This happens if the processor computes its loss in latent space and "
+                "loss_weights.reconstruction and loss_weights.prediction are both 0. "
+                "Either set one of these weights to a value greater than 0, or train "
+                "with `--multistage`."
+            )
+            raise ValueError(msg)
 
     @property
     @override

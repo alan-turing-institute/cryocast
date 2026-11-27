@@ -328,9 +328,13 @@ class TestDataContext:
             mask_directory=Path("masks"),
             latitudes={"input": [1.0]},
             longitudes={"input": [2.0]},
+            datasets={"input": SimpleNamespace(variable_names=["a", "b"])},
         )
 
-        kwargs = DataContext.from_data_module(data_module).to_kwargs()  # type: ignore[arg-type]
+        context = DataContext.from_data_module(data_module)  # type: ignore[arg-type]
+        kwargs = context.to_kwargs()
+
+        assert context.for_input("input").channel_names == ["a", "b"]
 
         assert kwargs.pop("latitudes_fn")() == {"input": [1.0]}
         assert kwargs.pop("longitudes_fn")() == {"input": [2.0]}

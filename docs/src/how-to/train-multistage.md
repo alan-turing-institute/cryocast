@@ -46,6 +46,7 @@ uv run cryocast train --multistage
 ```
 
 A checkpoint is saved at the end of each stage. To resume a partially completed run, pass `--checkpoint-dir` pointing at the checkpoint directory from the original run - any stage whose checkpoint already exists there will be skipped, and its weights are loaded from that checkpoint.
+The finetune stage always trains.
 The model config must be the same as in the original run, or the weights do not load:
 
 ```bash

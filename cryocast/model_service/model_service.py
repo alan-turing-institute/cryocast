@@ -1,4 +1,3 @@
-import dataclasses
 import logging
 import os
 import shutil
@@ -15,8 +14,8 @@ from cryocast.compatibility.torch import (
     patch_open_file_limit,
 )
 from cryocast.data import CommonDataModule
-from cryocast.models import BaseModel, EncodeProcessDecode
-from cryocast.models.multistage import DecoderStage, EncoderStage, ProcessorStage
+from cryocast.models import BaseModel
+from cryocast.models.multistage import TrainingStage, extract_stages
 from cryocast.types import DataContext, TrainingContext
 from cryocast.utils import get_device_name
 
@@ -187,50 +186,22 @@ class ModelService:
         """Get the optimizer, scheduler, loss and metric configs from the config."""
         return TrainingContext.from_config(self.config)
 
-    def _fit_stage(
-        self,
-        stage: BaseModel,
-        stage_name: str,
-        *,
-        train_cfg: DictConfig,
-        checkpoint_dir: Path | None,
-    ) -> None:
-        """Train a stage, or load its weights from a checkpoint in `checkpoint_dir`.
+    def _find_stage_checkpoint(
+        self, stage: TrainingStage, checkpoint_dir: Path | None
+    ) -> CheckpointFile | None:
+        """Return the latest checkpoint of a resumable stage, if there is one."""
+        if not stage.resumable or checkpoint_dir is None:
+            return None
+        matches = sorted(checkpoint_dir.glob(f"{stage.name}.epoch=*-step=*.ckpt"))
+        return CheckpointFile(matches[-1]) if matches else None
 
-        After training, the best weights are loaded into the stage. The stage shares
-        its modules with the full model, so the full model gets these weights too.
-
-        Args:
-            stage: The stage to train.
-            stage_name: Name of the stage (e.g. "encoder-era5"), which is also the
-                prefix of its checkpoint file.
-            train_cfg: Training config for the stage.
-            checkpoint_dir: Optional directory with stage checkpoints to load.
-
-        """
-        if checkpoint_dir is not None and (
-            matches := sorted(checkpoint_dir.glob(f"{stage_name}.epoch=*-step=*.ckpt"))
-        ):
-            checkpoint_file = CheckpointFile(matches[-1])
-            log.info(
-                "Skipping training for %s. Loaded checkpoint from %s.",
-                stage_name,
-                checkpoint_file.path,
-            )
-        else:
-            trainer = self.fitter.fit(
-                model=stage, config=train_cfg, job_stage=stage_name
-            )
-            checkpoint_file = self._save_stage_checkpoint(trainer, stage_name)
-        stage.load_state_dict(checkpoint_file.load_dict()["state_dict"])
-
-    def _merged_config(self, stage_name: str) -> DictConfig:
-        """Return train config merged with stage-specific overrides."""
+    def _merged_config(self, config_key: str) -> DictConfig:
+        """Return the training config merged with the overrides of a stage."""
         return cast(
             "DictConfig",
             OmegaConf.merge(
                 self.config["train"],
-                self.config["train"].get("multistage", {}).get(stage_name, {}),
+                self.config["train"].get("multistage", {}).get(config_key, {}),
             ),
         )
 
@@ -287,114 +258,6 @@ class ModelService:
                 checkpoint_dir / checkpoint_name,
             )
         return CheckpointFile(checkpoint_dir / checkpoint_name)
-
-    def _train_stage_decoder(
-        self,
-        model: EncodeProcessDecode,
-        *,
-        train_cfg: DictConfig,
-        checkpoint_dir: Path | None,
-    ) -> None:
-        """Train the decoder of the model on the combined latent space of its frozen encoders."""
-        decoder_model = DecoderStage(
-            **self.data_context.to_kwargs(),
-            **self.training_context.to_kwargs(),
-            decoder=model.decoder,
-            encoders=model.encoders,
-            finaliser=model.finaliser,
-            name=f"{model.output_space.name}_decoder".replace("-", "_"),
-        )
-        log.info(
-            "Training decoder: latent %s -> output %s",
-            model.decoder.data_space_in.chw,
-            model.decoder.data_space_out.chw,
-        )
-        self._fit_stage(
-            decoder_model, "decoder", train_cfg=train_cfg, checkpoint_dir=checkpoint_dir
-        )
-
-    def _train_stage_encoders(
-        self,
-        model: EncodeProcessDecode,
-        *,
-        train_cfg: DictConfig,
-        checkpoint_dir: Path | None,
-    ) -> None:
-        """Train each encoder of the model separately with a disposable decoder."""
-        data_context = self.data_context
-        for encoder in model.encoders:
-            encoder_model = EncoderStage(
-                **dataclasses.replace(
-                    data_context,
-                    channel_names=self.data_module.datasets[
-                        encoder.name
-                    ].variable_names,
-                ).to_kwargs(),
-                **self.training_context.to_kwargs(),
-                decoder=self.config["model"]["decoder"],
-                encoder=encoder,
-                name=f"{encoder.name}_encoder".replace("-", "_"),
-            )
-            log.info(
-                "Training encoder-%s: input %s -> latent %s",
-                encoder.name,
-                encoder.data_space_in.chw,
-                encoder.data_space_out.chw,
-            )
-            self._fit_stage(
-                encoder_model,
-                f"encoder-{encoder.name}",
-                train_cfg=train_cfg,
-                checkpoint_dir=checkpoint_dir,
-            )
-
-    def _train_stage_finetune(
-        self, model: EncodeProcessDecode, *, train_cfg: DictConfig
-    ) -> Trainer:
-        """Unfreeze the full model and finetune it end to end."""
-        model.unfreeze()
-        trainer = self.fitter.fit(model, config=train_cfg, job_stage="finetune")
-        self._save_stage_checkpoint(trainer, "finetune")
-        return trainer
-
-    def _train_stage_processor(
-        self,
-        model: EncodeProcessDecode,
-        *,
-        train_cfg: DictConfig,
-        checkpoint_dir: Path | None,
-    ) -> None:
-        """Train the processor of the model with frozen encoders and decoder.
-
-        The processor trains with the rollout strategy of the full model, so that it
-        trains in the same mode as the full model is finetuned and evaluated.
-        """
-        strategy = model.rollout_strategy
-        processor_model = ProcessorStage(
-            **self.data_context.to_kwargs(),
-            **self.training_context.to_kwargs(),
-            decoder=model.decoder,
-            encoders=model.encoders,
-            finaliser=model.finaliser,
-            name=f"processor_{model.n_history_steps}_to_{model.n_forecast_steps}",
-            processor=model.processor,
-            relaxation_tau=strategy.relaxation_tau,
-            rollout_space=strategy.space,
-            skip_anchor=strategy.anchor,
-        )
-        log.info(
-            "Training processor: history (%d, %d, %d, %d) -> forecast (%d, %d, %d, %d)",
-            model.processor.n_history_steps,
-            *model.processor.data_space.chw,
-            model.processor.n_forecast_steps,
-            *model.processor.data_space.chw,
-        )
-        self._fit_stage(
-            processor_model,
-            "processor",
-            train_cfg=train_cfg,
-            checkpoint_dir=checkpoint_dir,
-        )
 
     def _verify_model_matches_data(self) -> None:
         """Check that the data has the shape that the model was trained with.
@@ -474,56 +337,47 @@ class ModelService:
         )
 
     def train_multistage(self, *, checkpoint_dir: Path | None = None) -> Trainer:
-        """Train an EncodeProcessDecode model in multiple stages.
+        """Train a model in the stages that the model gives.
 
-        1. encoders
-        2. decoder
-        3. processor
-        4. finetune
-
-        Each stage shares its modules with the full model, so training a stage trains
-        those modules of the full model.
+        Each stage is trained, or its weights are loaded from a checkpoint in
+        `checkpoint_dir`. After training, the best weights are loaded into the stage.
+        The stages share their modules with the full model, so the full model gets
+        these weights too.
 
         Args:
             checkpoint_dir: Optional directory to load checkpoints from. If provided,
-                training will skip any stages for which a checkpoint exists in this
-                directory, and load the weights from that checkpoint instead.
-                Checkpoints are expected to be named in the format
-                ``<stage>.epoch=<epoch>-step=<step>.ckpt``.
+                training will skip any resumable stage for which a checkpoint exists in
+                this directory, and load the weights from that checkpoint instead.
+                Checkpoints are named ``<stage>.epoch=<epoch>-step=<step>.ckpt``.
+
+        Returns:
+            The trainer of the last stage that trained.
 
         Raises:
-            TypeError: If the model is not an instance of ``EncodeProcessDecode``.
+            ValueError: If no stage trained.
 
         """
-        model = self.model
-        if not isinstance(model, EncodeProcessDecode):
-            msg = (
-                "Multistage training is only supported for EncodeProcessDecode models."
-            )
-            raise TypeError(msg)
-
-        log.info("Preparing to train the encoders...")
-        self._train_stage_encoders(
-            model,
-            train_cfg=self._merged_config("encoders"),
-            checkpoint_dir=checkpoint_dir,
-        )
-
-        log.info("Preparing to train the decoder...")
-        self._train_stage_decoder(
-            model,
-            train_cfg=self._merged_config("decoder"),
-            checkpoint_dir=checkpoint_dir,
-        )
-
-        log.info("Preparing to train the processor...")
-        self._train_stage_processor(
-            model,
-            train_cfg=self._merged_config("processor"),
-            checkpoint_dir=checkpoint_dir,
-        )
-
-        log.info("Preparing to finetune...")
-        return self._train_stage_finetune(
-            model, train_cfg=self._merged_config("finetune")
-        )
+        trainer: Trainer | None = None
+        for stage in extract_stages(
+            self.model, self.data_context, self.training_context
+        ):
+            log.info("Preparing to train %s...", stage.name)
+            model = stage.build()
+            if checkpoint_file := self._find_stage_checkpoint(stage, checkpoint_dir):
+                log.info(
+                    "Skipping training for %s. Loaded checkpoint from %s.",
+                    stage.name,
+                    checkpoint_file.path,
+                )
+            else:
+                trainer = self.fitter.fit(
+                    model,
+                    config=self._merged_config(stage.config_key),
+                    job_stage=stage.name,
+                )
+                checkpoint_file = self._save_stage_checkpoint(trainer, stage.name)
+            model.load_state_dict(checkpoint_file.load_dict()["state_dict"])
+        if trainer is None:
+            msg = "No stage trained, so there is no trainer to return."
+            raise ValueError(msg)
+        return trainer
