@@ -130,89 +130,6 @@ class CheckpointFile:
         """The config saved alongside the checkpoint, in the files directory."""
         return self.path.parent.parent / "files" / "model_config.yaml"
 
-    def _flatten(self, cfg: object, prefix: str) -> dict[str, Any]:
-        """Flatten a config section to dotted keys, treating lists as single values."""
-        if isinstance(cfg, DictConfig):
-            cfg = OmegaConf.to_container(cfg, resolve=False)
-        if not isinstance(cfg, Mapping):
-            return {prefix: cfg}
-        return {
-            key: value
-            for name, item in cfg.items()
-            for key, value in self._flatten(item, f"{prefix}.{name}").items()
-        }
-
-    def _load_config(self) -> DictConfig | None:
-        """Load the config saved alongside the checkpoint.
-
-        Returns:
-            The checkpoint config, or None (with a warning) if it could not be loaded.
-
-        Raises:
-            OutdatedCheckpointError: If the config uses the legacy 'predict' key or
-                keeps finaliser options in the decoder.
-
-        """
-        try:
-            ckpt_config = DictConfig(OmegaConf.load(self.config_path))
-        except (NotADirectoryError, FileNotFoundError):
-            log.warning(
-                "Could not load the checkpoint configuration from %s, so the values "
-                "from the provided config file will be used instead. This may cause "
-                "problems if the values differ from those used during training.",
-                self.config_path,
-            )
-            return None
-        log.debug("Loaded checkpoint configuration from %s.", self.config_path)
-
-        # Configs from before 'predict' was split into 'variables' and 'window' must
-        # be upgraded, since the current defaults would otherwise be used.
-        if "predict" in ckpt_config:
-            msg = (
-                f"Checkpoint configuration {self.config_path} uses the legacy "
-                "'predict' key. Upgrade it with "
-                f"'cryocast checkpoint upgrade {self.path}'."
-            )
-            raise OutdatedCheckpointError(msg)
-        # A full model does not save its decoder in the checkpoint, so finaliser
-        # options that an older version kept in the decoder are only in this config
-        if _legacy_finaliser_options(
-            OmegaConf.select(ckpt_config, "model.decoder") or {}
-        ):
-            msg = (
-                f"Checkpoint configuration {self.config_path} keeps finaliser options "
-                "in 'model.decoder', because an older version of this code saved it. "
-                f"Upgrade it with 'cryocast checkpoint upgrade {self.path}'."
-            )
-            raise OutdatedCheckpointError(msg)
-        return ckpt_config
-
-    def _warn_replaced(
-        self, config: DictConfig, combined: DictConfig, sections: Sequence[str]
-    ) -> None:
-        """Warn about each value in these config sections that the checkpoint replaces."""
-        replaced: dict[str, tuple[Any, Any]] = {}
-        for section in sections:
-            used = self._flatten(
-                OmegaConf.select(combined, section, default={}), section
-            )
-            replaced |= {
-                key: (value, used.get(key, "unset"))
-                for key, value in self._flatten(
-                    OmegaConf.select(config, section, default={}), section
-                ).items()
-                if value != used.get(key, "unset")
-            }
-        if replaced:
-            log.warning("Overriding config file with values from the checkpoint:")
-            for key, (configured, used) in replaced.items():
-                log.warning(
-                    "  %s=%s (config has %s)",
-                    key,
-                    reprlib.repr(used),
-                    reprlib.repr(configured),
-                )
-
     def load_dict(self) -> dict[str, Any]:
         """Load the checkpoint, refusing one that must be upgraded first.
 
@@ -331,6 +248,89 @@ class CheckpointFile:
         self._warn_replaced(config, combined, sections)
         return combined
 
+    def _flatten(self, cfg: object, prefix: str) -> dict[str, Any]:
+        """Flatten a config section to dotted keys, treating lists as single values."""
+        if isinstance(cfg, DictConfig):
+            cfg = OmegaConf.to_container(cfg, resolve=False)
+        if not isinstance(cfg, Mapping):
+            return {prefix: cfg}
+        return {
+            key: value
+            for name, item in cfg.items()
+            for key, value in self._flatten(item, f"{prefix}.{name}").items()
+        }
+
+    def _load_config(self) -> DictConfig | None:
+        """Load the config saved alongside the checkpoint.
+
+        Returns:
+            The checkpoint config, or None (with a warning) if it could not be loaded.
+
+        Raises:
+            OutdatedCheckpointError: If the config uses the legacy 'predict' key or
+                keeps finaliser options in the decoder.
+
+        """
+        try:
+            ckpt_config = DictConfig(OmegaConf.load(self.config_path))
+        except (NotADirectoryError, FileNotFoundError):
+            log.warning(
+                "Could not load the checkpoint configuration from %s, so the values "
+                "from the provided config file will be used instead. This may cause "
+                "problems if the values differ from those used during training.",
+                self.config_path,
+            )
+            return None
+        log.debug("Loaded checkpoint configuration from %s.", self.config_path)
+
+        # Configs from before 'predict' was split into 'variables' and 'window' must
+        # be upgraded, since the current defaults would otherwise be used.
+        if "predict" in ckpt_config:
+            msg = (
+                f"Checkpoint configuration {self.config_path} uses the legacy "
+                "'predict' key. Upgrade it with "
+                f"'cryocast checkpoint upgrade {self.path}'."
+            )
+            raise OutdatedCheckpointError(msg)
+        # A full model does not save its decoder in the checkpoint, so finaliser
+        # options that an older version kept in the decoder are only in this config
+        if _legacy_finaliser_options(
+            OmegaConf.select(ckpt_config, "model.decoder") or {}
+        ):
+            msg = (
+                f"Checkpoint configuration {self.config_path} keeps finaliser options "
+                "in 'model.decoder', because an older version of this code saved it. "
+                f"Upgrade it with 'cryocast checkpoint upgrade {self.path}'."
+            )
+            raise OutdatedCheckpointError(msg)
+        return ckpt_config
+
+    def _warn_replaced(
+        self, config: DictConfig, combined: DictConfig, sections: Sequence[str]
+    ) -> None:
+        """Warn about each value in these config sections that the checkpoint replaces."""
+        replaced: dict[str, tuple[Any, Any]] = {}
+        for section in sections:
+            used = self._flatten(
+                OmegaConf.select(combined, section, default={}), section
+            )
+            replaced |= {
+                key: (value, used.get(key, "unset"))
+                for key, value in self._flatten(
+                    OmegaConf.select(config, section, default={}), section
+                ).items()
+                if value != used.get(key, "unset")
+            }
+        if replaced:
+            log.warning("Overriding config file with values from the checkpoint:")
+            for key, (configured, used) in replaced.items():
+                log.warning(
+                    "  %s=%s (config has %s)",
+                    key,
+                    reprlib.repr(used),
+                    reprlib.repr(configured),
+                )
+
 
 class LegacyCheckpointFile:
     """A checkpoint file saved by an older version of this code.
@@ -373,110 +373,6 @@ class LegacyCheckpointFile:
     def __init__(self, checkpoint_file: CheckpointFile) -> None:
         """Wrap a checkpoint file that may need upgrading."""
         self.checkpoint_file = checkpoint_file
-
-    @classmethod
-    def _rename(cls, value: object, renamed: set[str]) -> object:
-        """Recursively replace legacy class names with cryocast.X in strings.
-
-        Args:
-            value: The value to rename.
-            renamed: Collects each string that was renamed.
-
-        """
-        if isinstance(value, str):
-            if cls._PACKAGE_PATTERN.search(value):
-                renamed.add(value)
-            return cls._PACKAGE_PATTERN.sub("cryocast", value)
-        if isinstance(value, OrderedDict):
-            # Keep state dicts as OrderedDicts with their '_metadata' attribute
-            renamed_dict = OrderedDict(
-                (cls._rename(key, renamed), cls._rename(item, renamed))
-                for key, item in value.items()
-            )
-            renamed_dict.__dict__.update(
-                {name: cls._rename(attr, renamed) for name, attr in vars(value).items()}
-            )
-            return renamed_dict
-        if isinstance(value, Mapping):
-            return {
-                cls._rename(key, renamed): cls._rename(item, renamed)
-                for key, item in value.items()
-            }
-        if isinstance(value, list | tuple):
-            return type(value)(cls._rename(item, renamed) for item in value)
-        return value
-
-    @staticmethod
-    def _replace(path: Path, write: Callable[[Path], None]) -> None:
-        """Replace a file, backing up the original unless it has already been.
-
-        Args:
-            path: The file to replace.
-            write: Writes the replacement to the given path, raising if it cannot, in
-                which case the original file is left unchanged.
-
-        """
-        tmp_path = path.with_name(f"{path.name}.tmp")
-        try:
-            write(tmp_path)
-        except Exception:
-            tmp_path.unlink(missing_ok=True)
-            raise
-        if not (backup_path := path.with_name(f"{path.name}.bak")).exists():
-            shutil.move(path, backup_path)
-        shutil.move(tmp_path, path)
-        log.info("Upgraded %s, keeping the original at %s.", path, backup_path)
-
-    @staticmethod
-    def _separate_finaliser(ckpt_state: dict[str, Any]) -> bool:
-        """Remove finaliser weights and options from the decoder.
-
-        Learned skip connection weights move to the finaliser. This changes the
-        parameter order, which the optimizer state uses to identify parameters, so the
-        per-parameter optimizer state is cleared but the parameter groups are kept.
-
-        Finaliser options move from the saved decoder hyperparameters to the finaliser
-        hyperparameters, as the decoder no longer accepts them. An encoder stage has
-        no finaliser, because its disposable decoder did not use these options, so they
-        are removed.
-
-        Returns:
-            Whether the checkpoint changed.
-
-        """
-        state_dict = ckpt_state.get("state_dict", {})
-        keys = _legacy_skip_connection_keys(state_dict)
-        for key in keys:
-            state_dict[key.replace("decoder.", "finaliser.", 1)] = state_dict.pop(key)
-        if keys and (optimizer_states := ckpt_state.get("optimizer_states")):
-            for optimizer_state in optimizer_states:
-                optimizer_state["state"] = {}
-            log.warning("Reset the optimizer state, as the parameter order changed.")
-        hyper_parameters = ckpt_state.get("hyper_parameters", {})
-        options = _legacy_finaliser_options(
-            hyper_parameters.get("decoder") or {}, remove=True
-        )
-        # Of the checkpoints that need this upgrade, only EncoderStage checkpoints save
-        # an 'encoder' hyperparameter
-        if options and "encoder" not in hyper_parameters:
-            hyper_parameters["finaliser"] = options
-        return bool(keys or options)
-
-    @staticmethod
-    def _move_encoders(ckpt_state: dict[str, Any]) -> bool:
-        """Move encoder weights into 'encoders'.
-
-        The parameter order does not change, so the optimizer state is kept.
-
-        Returns:
-            Whether the checkpoint changed.
-
-        """
-        state_dict = ckpt_state.get("state_dict", {})
-        moved = _legacy_encoder_keys(ckpt_state)
-        for old_key, new_key in moved.items():
-            state_dict[new_key] = state_dict.pop(old_key)
-        return bool(moved)
 
     def upgrade(self, *, trusted: bool = False) -> CheckpointFile:  # noqa: C901
         """Upgrade the checkpoint and its config to the current format.
@@ -586,3 +482,107 @@ class LegacyCheckpointFile:
         else:
             log.info("Configuration %s is already up to date.", config_path)
         return self.checkpoint_file
+
+    @staticmethod
+    def _move_encoders(ckpt_state: dict[str, Any]) -> bool:
+        """Move encoder weights into 'encoders'.
+
+        The parameter order does not change, so the optimizer state is kept.
+
+        Returns:
+            Whether the checkpoint changed.
+
+        """
+        state_dict = ckpt_state.get("state_dict", {})
+        moved = _legacy_encoder_keys(ckpt_state)
+        for old_key, new_key in moved.items():
+            state_dict[new_key] = state_dict.pop(old_key)
+        return bool(moved)
+
+    @classmethod
+    def _rename(cls, value: object, renamed: set[str]) -> object:
+        """Recursively replace legacy class names with cryocast.X in strings.
+
+        Args:
+            value: The value to rename.
+            renamed: Collects each string that was renamed.
+
+        """
+        if isinstance(value, str):
+            if cls._PACKAGE_PATTERN.search(value):
+                renamed.add(value)
+            return cls._PACKAGE_PATTERN.sub("cryocast", value)
+        if isinstance(value, OrderedDict):
+            # Keep state dicts as OrderedDicts with their '_metadata' attribute
+            renamed_dict = OrderedDict(
+                (cls._rename(key, renamed), cls._rename(item, renamed))
+                for key, item in value.items()
+            )
+            renamed_dict.__dict__.update(
+                {name: cls._rename(attr, renamed) for name, attr in vars(value).items()}
+            )
+            return renamed_dict
+        if isinstance(value, Mapping):
+            return {
+                cls._rename(key, renamed): cls._rename(item, renamed)
+                for key, item in value.items()
+            }
+        if isinstance(value, list | tuple):
+            return type(value)(cls._rename(item, renamed) for item in value)
+        return value
+
+    @staticmethod
+    def _replace(path: Path, write: Callable[[Path], None]) -> None:
+        """Replace a file, backing up the original unless it has already been.
+
+        Args:
+            path: The file to replace.
+            write: Writes the replacement to the given path, raising if it cannot, in
+                which case the original file is left unchanged.
+
+        """
+        tmp_path = path.with_name(f"{path.name}.tmp")
+        try:
+            write(tmp_path)
+        except Exception:
+            tmp_path.unlink(missing_ok=True)
+            raise
+        if not (backup_path := path.with_name(f"{path.name}.bak")).exists():
+            shutil.move(path, backup_path)
+        shutil.move(tmp_path, path)
+        log.info("Upgraded %s, keeping the original at %s.", path, backup_path)
+
+    @staticmethod
+    def _separate_finaliser(ckpt_state: dict[str, Any]) -> bool:
+        """Remove finaliser weights and options from the decoder.
+
+        Learned skip connection weights move to the finaliser. This changes the
+        parameter order, which the optimizer state uses to identify parameters, so the
+        per-parameter optimizer state is cleared but the parameter groups are kept.
+
+        Finaliser options move from the saved decoder hyperparameters to the finaliser
+        hyperparameters, as the decoder no longer accepts them. An encoder stage has
+        no finaliser, because its disposable decoder did not use these options, so they
+        are removed.
+
+        Returns:
+            Whether the checkpoint changed.
+
+        """
+        state_dict = ckpt_state.get("state_dict", {})
+        keys = _legacy_skip_connection_keys(state_dict)
+        for key in keys:
+            state_dict[key.replace("decoder.", "finaliser.", 1)] = state_dict.pop(key)
+        if keys and (optimizer_states := ckpt_state.get("optimizer_states")):
+            for optimizer_state in optimizer_states:
+                optimizer_state["state"] = {}
+            log.warning("Reset the optimizer state, as the parameter order changed.")
+        hyper_parameters = ckpt_state.get("hyper_parameters", {})
+        options = _legacy_finaliser_options(
+            hyper_parameters.get("decoder") or {}, remove=True
+        )
+        # Of the checkpoints that need this upgrade, only EncoderStage checkpoints save
+        # an 'encoder' hyperparameter
+        if options and "encoder" not in hyper_parameters:
+            hyper_parameters["finaliser"] = options
+        return bool(keys or options)

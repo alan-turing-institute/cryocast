@@ -59,31 +59,6 @@ class ConvLSTMProcessor(BaseProcessor):
             hidden_channels, self.data_space.channels, kernel_size=1
         )
 
-    def _initial_states(self, x: Tensor) -> list[tuple[Tensor, Tensor]]:
-        """Create zero hidden/cell states matching an input frame."""
-        batch, _, height, width = x.shape
-        return [
-            (
-                x.new_zeros(batch, self.hidden_channels, height, width),
-                x.new_zeros(batch, self.hidden_channels, height, width),
-            )
-            for _ in self.cells
-        ]
-
-    def _step(
-        self, x: TensorNCHW, states: list[tuple[TensorNCHW, TensorNCHW]]
-    ) -> list[tuple[TensorNCHW, TensorNCHW]]:
-        """Advance all recurrent layers by one timestep."""
-        next_states: list[tuple[TensorNCHW, TensorNCHW]] = []
-        layer_input = x
-        for layer_idx, (cell, state) in enumerate(zip(self.cells, states, strict=True)):
-            next_state = cell(layer_input, state)
-            next_states.append(next_state)
-            layer_input = next_state[0]
-            if layer_idx < len(self.cells) - 1:
-                layer_input = self.dropout(layer_input)
-        return next_states
-
     @override
     def rollout(self, x: TensorNTCHW, y: TensorNTCHW | None = None) -> ProcessorOutput:
         """Consume history and autoregressively forecast future latent frames."""
@@ -115,3 +90,28 @@ class ConvLSTMProcessor(BaseProcessor):
 
         # Stack the forecast timesteps into NTCHW
         return ProcessorOutput(prediction=torch.stack(predictions, dim=1))
+
+    def _initial_states(self, x: Tensor) -> list[tuple[Tensor, Tensor]]:
+        """Create zero hidden/cell states matching an input frame."""
+        batch, _, height, width = x.shape
+        return [
+            (
+                x.new_zeros(batch, self.hidden_channels, height, width),
+                x.new_zeros(batch, self.hidden_channels, height, width),
+            )
+            for _ in self.cells
+        ]
+
+    def _step(
+        self, x: TensorNCHW, states: list[tuple[TensorNCHW, TensorNCHW]]
+    ) -> list[tuple[TensorNCHW, TensorNCHW]]:
+        """Advance all recurrent layers by one timestep."""
+        next_states: list[tuple[TensorNCHW, TensorNCHW]] = []
+        layer_input = x
+        for layer_idx, (cell, state) in enumerate(zip(self.cells, states, strict=True)):
+            next_state = cell(layer_input, state)
+            next_states.append(next_state)
+            layer_input = next_state[0]
+            if layer_idx < len(self.cells) - 1:
+                layer_input = self.dropout(layer_input)
+        return next_states

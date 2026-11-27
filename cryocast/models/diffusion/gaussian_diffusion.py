@@ -75,26 +75,31 @@ class GaussianDiffusion:
             / (1.0 - self.alphas_cumprod)
         )
 
-    @staticmethod
-    def _cosine_beta_schedule(timesteps: int, s: float = 0.008) -> torch.Tensor:
-        """Compute beta schedule using a cosine function.
+    def calculate_v(
+        self, x_start: torch.Tensor, noise: torch.Tensor, t: torch.Tensor
+    ) -> torch.Tensor:
+        """Compute the velocity variable v_t used in v-prediction.
+
+        This function calculates the target v_t given the clean input x_start,
+        the noise ε, and the timestep t, based on the formulation:
+
+            v_t = sqrt(ᾱ_t) * ε - sqrt(1 - ᾱ_t) * x_start
 
         Args:
-            timesteps (int): Total number of timesteps.
-            s (float): Small offset to prevent singularities near 0.
-                      Controls how fast the signal decays: a smaller s results in faster
-                      corruption early on; a larger s gives a smoother, slower decay.
+            x_start (torch.Tensor): Original clean sample (e.g., groundtruth output).
+            noise (torch.Tensor): Gaussian noise added to the sample (ε).
+            t (torch.Tensor): Timesteps for each sample in the batch (shape: [B]).
 
         Returns:
-            torch.Tensor: Beta values of shape (timesteps,).
+            torch.Tensor: Velocity v_t at each timestep, same shape as x_start.
 
         """
-        t = torch.linspace(0, 1, timesteps + 1)
-        alphas_cumprod = torch.cos((t + s) / (1 + s) * math.pi * 0.5) ** 2
-        alphas_cumprod = alphas_cumprod / alphas_cumprod[0]
-        betas = 1 - (alphas_cumprod[1:] / alphas_cumprod[:-1])
+        sqrt_alpha_t = self._extract(self.sqrt_alphas_cumprod, t, x_start.shape)
+        sqrt_one_minus_alpha_t = self._extract(
+            self.sqrt_one_minus_alphas_cumprod, t, x_start.shape
+        )
 
-        return torch.clip(betas, 0, 0.999)
+        return sqrt_alpha_t * noise - sqrt_one_minus_alpha_t * x_start
 
     def p_sample(
         self, x: torch.Tensor, t: torch.Tensor, pred_v: torch.Tensor
@@ -135,52 +140,6 @@ class GaussianDiffusion:
 
         return model_mean + nonzero_mask * torch.sqrt(posterior_variance_t) * noise
 
-    @staticmethod
-    def _extract(
-        a: torch.Tensor, t: torch.Tensor, x_shape: tuple[int, ...]
-    ) -> torch.Tensor:
-        """Extract values from a tensor at specific timesteps t and reshape for broadcasting.
-
-        Args:
-            a (torch.Tensor): 1D tensor containing precomputed values (e.g., alpha or beta schedule).
-            t (torch.Tensor): Timesteps for each sample in the batch (shape: [B]).
-            x_shape (Tuple[int]): Target shape for broadcasting (same as input sample x).
-
-        Returns:
-            torch.Tensor: Extracted and reshaped values for each timestep in the batch.
-
-        """
-        a = a.to(t.device)
-        out = a[t]  # (batch_size,) # Reshape for broadcasting: [batch_size, 1, 1, 1, 1]
-
-        return out.view((t.shape[0],) + (1,) * (len(x_shape) - 1))
-
-    def calculate_v(
-        self, x_start: torch.Tensor, noise: torch.Tensor, t: torch.Tensor
-    ) -> torch.Tensor:
-        """Compute the velocity variable v_t used in v-prediction.
-
-        This function calculates the target v_t given the clean input x_start,
-        the noise ε, and the timestep t, based on the formulation:
-
-            v_t = sqrt(ᾱ_t) * ε - sqrt(1 - ᾱ_t) * x_start
-
-        Args:
-            x_start (torch.Tensor): Original clean sample (e.g., groundtruth output).
-            noise (torch.Tensor): Gaussian noise added to the sample (ε).
-            t (torch.Tensor): Timesteps for each sample in the batch (shape: [B]).
-
-        Returns:
-            torch.Tensor: Velocity v_t at each timestep, same shape as x_start.
-
-        """
-        sqrt_alpha_t = self._extract(self.sqrt_alphas_cumprod, t, x_start.shape)
-        sqrt_one_minus_alpha_t = self._extract(
-            self.sqrt_one_minus_alphas_cumprod, t, x_start.shape
-        )
-
-        return sqrt_alpha_t * noise - sqrt_one_minus_alpha_t * x_start
-
     def q_sample(
         self,
         x_start: torch.Tensor,
@@ -214,3 +173,44 @@ class GaussianDiffusion:
         )
 
         return sqrt_alphas_cumprod_t * x_start + sqrt_one_minus_alphas_cumprod_t * noise
+
+    @staticmethod
+    def _cosine_beta_schedule(timesteps: int, s: float = 0.008) -> torch.Tensor:
+        """Compute beta schedule using a cosine function.
+
+        Args:
+            timesteps (int): Total number of timesteps.
+            s (float): Small offset to prevent singularities near 0.
+                      Controls how fast the signal decays: a smaller s results in faster
+                      corruption early on; a larger s gives a smoother, slower decay.
+
+        Returns:
+            torch.Tensor: Beta values of shape (timesteps,).
+
+        """
+        t = torch.linspace(0, 1, timesteps + 1)
+        alphas_cumprod = torch.cos((t + s) / (1 + s) * math.pi * 0.5) ** 2
+        alphas_cumprod = alphas_cumprod / alphas_cumprod[0]
+        betas = 1 - (alphas_cumprod[1:] / alphas_cumprod[:-1])
+
+        return torch.clip(betas, 0, 0.999)
+
+    @staticmethod
+    def _extract(
+        a: torch.Tensor, t: torch.Tensor, x_shape: tuple[int, ...]
+    ) -> torch.Tensor:
+        """Extract values from a tensor at specific timesteps t and reshape for broadcasting.
+
+        Args:
+            a (torch.Tensor): 1D tensor containing precomputed values (e.g., alpha or beta schedule).
+            t (torch.Tensor): Timesteps for each sample in the batch (shape: [B]).
+            x_shape (Tuple[int]): Target shape for broadcasting (same as input sample x).
+
+        Returns:
+            torch.Tensor: Extracted and reshaped values for each timestep in the batch.
+
+        """
+        a = a.to(t.device)
+        out = a[t]  # (batch_size,) # Reshape for broadcasting: [batch_size, 1, 1, 1, 1]
+
+        return out.view((t.shape[0],) + (1,) * (len(x_shape) - 1))

@@ -121,6 +121,12 @@ class GatedAttentionBlock(nn.Module):
             else nn.Conv2d(in_channels, out_channels, kernel_size=1)
         )
 
+    @override
+    def forward(self, x: Tensor) -> Tensor:
+        x = self._residual(x, self.norm1, self.attn, self.layer_scale_1)
+        x = self._residual(x, self.norm2, self.mlp, self.layer_scale_2)
+        return x if self.projection is None else self.projection(x)
+
     def _drop_path(self, x: Tensor) -> Tensor:
         """Stochastic depth: zero this residual branch for a random subset of samples."""
         if self.drop_path_prob == 0.0 or not self.training:
@@ -136,9 +142,3 @@ class GatedAttentionBlock(nn.Module):
     ) -> Tensor:
         scale = layer_scale[:, None, None]
         return x + self._drop_path(scale * block(norm(x)))
-
-    @override
-    def forward(self, x: Tensor) -> Tensor:
-        x = self._residual(x, self.norm1, self.attn, self.layer_scale_1)
-        x = self._residual(x, self.norm2, self.mlp, self.layer_scale_2)
-        return x if self.projection is None else self.projection(x)

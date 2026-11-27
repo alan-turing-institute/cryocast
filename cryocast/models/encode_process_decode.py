@@ -191,6 +191,22 @@ class EncodeProcessDecode(BaseModel):
         # Choose how to calculate the training loss
         self.objective: TrainingObjective = build_training_objective(self, loss_weights)
 
+    @property
+    @override
+    def needs_future_inputs(self) -> bool:
+        return self.objective.needs_future_inputs
+
+    @override
+    def forward(self, inputs: dict[str, TensorNTCHW]) -> TensorNTCHW:
+        """Forward step of the model (used for inference).
+
+        Delegates to either the latent-space or physical-space path depending on the
+        `rollout_strategy` setting.
+        """
+        if self.rollout_strategy.is_physical:
+            return self._forward_rollout_physical(inputs)
+        return self._forward_rollout_latent(inputs)
+
     @override
     def load_state_dict(
         self, state_dict: Mapping[str, Any], *args: Any, **kwargs: Any
@@ -209,6 +225,77 @@ class EncodeProcessDecode(BaseModel):
             )
             state_dict = {k: v for k, v in state_dict.items() if k not in stale}
         return super().load_state_dict(state_dict, *args, **kwargs)
+
+    @override
+    def on_fit_start(self) -> None:
+        """Measure the latent statistics, if needed, before the first optimiser step.
+
+        The processor then trains with fixed statistics from the start, and EMA
+        weight averaging only ever sees these fixed values.
+        """
+        super().on_fit_start()
+        normaliser = getattr(self.processor, "latent_normaliser", None)
+        datamodule = getattr(self.trainer, "datamodule", None)
+        if normaliser is None or normaliser.is_fitted:
+            return
+        if not isinstance(self.objective, LatentObjective):
+            msg = (
+                "Measuring the latent statistics needs a LatentObjective, but the "
+                f"objective is {type(self.objective).__name__}."
+            )
+            raise TypeError(msg)
+        if datamodule is None:
+            msg = "Measuring the latent statistics needs a datamodule."
+            raise RuntimeError(msg)
+        log.info("Measuring latent statistics over %d batches.", normaliser.n_batches)
+        # Use the same modes as training, e.g. frozen encoders stay in eval mode
+        was_training = self.training
+        self.train()
+        dataloader = datamodule.train_dataloader()
+        with torch.no_grad(), self.trainer.precision_plugin.forward_context():
+            # Start the dataloader again if it has fewer than n_batches batches
+            while not normaliser.is_fitted and len(dataloader) > 0:
+                for batch in dataloader:
+                    processed = self.process_batch(
+                        self._apply_batch_transfer_handler(batch)
+                    )
+                    normaliser.update(
+                        self._encode_inputs(processed),
+                        self.objective._encode_future_inputs(self, processed),
+                    )
+                    if normaliser.is_fitted:
+                        break
+        self.train(was_training)
+
+    @override
+    def training_step(
+        self,
+        batch: dict[str, TensorNTCHW],
+        _batch_idx: int,
+    ) -> ModelStepOutput:
+        """Run the training step.
+
+        The training objective calculates the prediction and the loss. See
+        `cryocast.models.objectives`.
+
+        Args:
+            batch: Dictionary with one NTCHW entry per input dataset (n_history_steps)
+                   and a "target" entry (n_forecast_steps). Latent-loss processors also
+                   need one "future_<input>" entry per input dataset (n_forecast_steps).
+
+        Returns:
+            A ModelStepOutput containing the prediction, target and loss.
+
+        """
+        batch = self.process_batch(batch)
+        target = batch["target"].clone().detach()
+        prediction, loss = self.objective.training_step(self, batch, target)
+
+        # Log metrics; computation will be done at epoch end
+        self.log_per_epoch("train_loss", loss, prog_bar=True)
+        self.train_metrics.update(prediction, target)
+
+        return ModelStepOutput(prediction, target, loss)
 
     @override
     def unfreeze(self) -> Self:
@@ -241,11 +328,6 @@ class EncodeProcessDecode(BaseModel):
                 "with `--multistage`."
             )
             raise ValueError(msg)
-
-    @property
-    @override
-    def needs_future_inputs(self) -> bool:
-        return self.objective.needs_future_inputs
 
     def _anchor_nchw(self, window: TensorNTCHW) -> TensorNCHW | None:
         """Extract the target variables from the most recent frame.
@@ -445,85 +527,3 @@ class EncodeProcessDecode(BaseModel):
             )
 
         return torch.stack(outputs, dim=1)
-
-    @override
-    def forward(self, inputs: dict[str, TensorNTCHW]) -> TensorNTCHW:
-        """Forward step of the model (used for inference).
-
-        Delegates to either the latent-space or physical-space path depending on the
-        `rollout_strategy` setting.
-        """
-        if self.rollout_strategy.is_physical:
-            return self._forward_rollout_physical(inputs)
-        return self._forward_rollout_latent(inputs)
-
-    @override
-    def on_fit_start(self) -> None:
-        """Measure the latent statistics, if needed, before the first optimiser step.
-
-        The processor then trains with fixed statistics from the start, and EMA
-        weight averaging only ever sees these fixed values.
-        """
-        super().on_fit_start()
-        normaliser = getattr(self.processor, "latent_normaliser", None)
-        datamodule = getattr(self.trainer, "datamodule", None)
-        if normaliser is None or normaliser.is_fitted:
-            return
-        if not isinstance(self.objective, LatentObjective):
-            msg = (
-                "Measuring the latent statistics needs a LatentObjective, but the "
-                f"objective is {type(self.objective).__name__}."
-            )
-            raise TypeError(msg)
-        if datamodule is None:
-            msg = "Measuring the latent statistics needs a datamodule."
-            raise RuntimeError(msg)
-        log.info("Measuring latent statistics over %d batches.", normaliser.n_batches)
-        # Use the same modes as training, e.g. frozen encoders stay in eval mode
-        was_training = self.training
-        self.train()
-        dataloader = datamodule.train_dataloader()
-        with torch.no_grad(), self.trainer.precision_plugin.forward_context():
-            # Start the dataloader again if it has fewer than n_batches batches
-            while not normaliser.is_fitted and len(dataloader) > 0:
-                for batch in dataloader:
-                    processed = self.process_batch(
-                        self._apply_batch_transfer_handler(batch)
-                    )
-                    normaliser.update(
-                        self._encode_inputs(processed),
-                        self.objective._encode_future_inputs(self, processed),
-                    )
-                    if normaliser.is_fitted:
-                        break
-        self.train(was_training)
-
-    @override
-    def training_step(
-        self,
-        batch: dict[str, TensorNTCHW],
-        _batch_idx: int,
-    ) -> ModelStepOutput:
-        """Run the training step.
-
-        The training objective calculates the prediction and the loss. See
-        `cryocast.models.objectives`.
-
-        Args:
-            batch: Dictionary with one NTCHW entry per input dataset (n_history_steps)
-                   and a "target" entry (n_forecast_steps). Latent-loss processors also
-                   need one "future_<input>" entry per input dataset (n_forecast_steps).
-
-        Returns:
-            A ModelStepOutput containing the prediction, target and loss.
-
-        """
-        batch = self.process_batch(batch)
-        target = batch["target"].clone().detach()
-        prediction, loss = self.objective.training_step(self, batch, target)
-
-        # Log metrics; computation will be done at epoch end
-        self.log_per_epoch("train_loss", loss, prog_bar=True)
-        self.train_metrics.update(prediction, target)
-
-        return ModelStepOutput(prediction, target, loss)

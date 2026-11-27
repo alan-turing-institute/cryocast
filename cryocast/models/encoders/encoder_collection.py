@@ -100,15 +100,9 @@ class EncoderCollection(Freezable):
             )
             raise ValueError(msg) from exc
 
-    @staticmethod
-    def module_name(dataset_name: str) -> str:
-        """Return the name under which the encoder for a dataset is registered."""
-        return f"encoder_{dataset_name}".lower().replace("-", "_")
-
-    @property
-    def names(self) -> list[str]:
-        """Return the names of the encoded datasets, in order."""
-        return [encoder.name for encoder in self]
+    def __getitem__(self, index: int) -> BaseEncoder:
+        """Return the encoder at a position."""
+        return list(self)[index]
 
     def __iter__(self) -> Iterator[BaseEncoder]:
         """Iterate over the encoders in order."""
@@ -118,16 +112,15 @@ class EncoderCollection(Freezable):
         """Return the number of encoders."""
         return len(self._modules)
 
-    def __getitem__(self, index: int) -> BaseEncoder:
-        """Return the encoder at a position."""
-        return list(self)[index]
+    @property
+    def names(self) -> list[str]:
+        """Return the names of the encoded datasets, in order."""
+        return [encoder.name for encoder in self]
 
-    @override
-    def freeze(self) -> Self:
-        """Freeze each encoder, so that each one also reports `frozen`."""
-        for encoder in self:
-            encoder.freeze()
-        return super().freeze()
+    @staticmethod
+    def module_name(dataset_name: str) -> str:
+        """Return the name under which the encoder for a dataset is registered."""
+        return f"encoder_{dataset_name}".lower().replace("-", "_")
 
     @override
     def forward(self, inputs: Mapping[str, TensorNTCHW]) -> TensorNTCHW:
@@ -146,3 +139,10 @@ class EncoderCollection(Freezable):
         return torch.cat(
             [encoder.rollout(inputs[encoder.name]) for encoder in self], dim=2
         )
+
+    @override
+    def freeze(self) -> Self:
+        """Freeze each encoder, so that each one also reports `frozen`."""
+        for encoder in self:
+            encoder.freeze()
+        return super().freeze()

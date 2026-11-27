@@ -13,6 +13,11 @@ class Freezable(nn.Module):
     # Class-level default, so that subclasses do not need to set it in __init__
     frozen: bool = False
 
+    @override
+    def train(self, mode: bool = True) -> Self:
+        """Set training mode, but keep a frozen module in eval mode."""
+        return super().train(mode and not self.frozen)
+
     def freeze(self) -> Self:
         """Freeze this module's parameters and switch it to eval mode."""
         for parameter in self.parameters():
@@ -32,8 +37,3 @@ class Freezable(nn.Module):
             if isinstance(module, Freezable):
                 module.frozen = False
         return self
-
-    @override
-    def train(self, mode: bool = True) -> Self:
-        """Set training mode, but keep a frozen module in eval mode."""
-        return super().train(mode and not self.frozen)

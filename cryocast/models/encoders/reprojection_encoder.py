@@ -69,6 +69,19 @@ class ReprojectionEncoder(BaseEncoder):
         # Normalise the input across height and width separately for each channel
         self.norm = nn.BatchNorm2d(self.data_space_in.channels)
 
+    @override
+    def forward(self, x: TensorNCHW) -> TensorNCHW:
+        """Forward step: encode input space into latent space by splitting into patches.
+
+        Args:
+            x: TensorNCHW with (batch_size, input_channels, input_height, input_width)
+
+        Returns:
+            TensorNCHW with (batch_size, latent_channels, latent_height, latent_width)
+
+        """
+        return self.norm(x[:, :, *self.cached_nearest_neighbours(x.device)])
+
     def nearest_neighbours(
         self, device: torch.device
     ) -> tuple[torch.Tensor, torch.Tensor]:
@@ -99,16 +112,3 @@ class ReprojectionEncoder(BaseEncoder):
             torch.tensor(nn_indices_h, dtype=torch.long, device=device),
             torch.tensor(nn_indices_w, dtype=torch.long, device=device),
         )
-
-    @override
-    def forward(self, x: TensorNCHW) -> TensorNCHW:
-        """Forward step: encode input space into latent space by splitting into patches.
-
-        Args:
-            x: TensorNCHW with (batch_size, input_channels, input_height, input_width)
-
-        Returns:
-            TensorNCHW with (batch_size, latent_channels, latent_height, latent_width)
-
-        """
-        return self.norm(x[:, :, *self.cached_nearest_neighbours(x.device)])

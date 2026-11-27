@@ -244,6 +244,23 @@ class UNetDiffusion(nn.Module):
         return self.final_layer(up9)  # [b, c_out, h, w]
 
     @staticmethod
+    def _add_time_embedding(x: TensorNCHW, t: torch.Tensor) -> TensorNCHW:
+        """Concatenates time embedding across spatial dimensions.
+
+        Args:
+            x (torch.Tensor): Feature map tensor [B, C, H, W].
+            t (torch.Tensor): Time embedding tensor [B, D].
+
+        Returns:
+            torch.Tensor: Time-conditioned feature map [B, C+D, H, W].
+
+        """
+        _, _, h, w = x.shape
+        t = t.unsqueeze(-1).unsqueeze(-1).expand(-1, -1, h, w)
+
+        return torch.cat([x, t], dim=1)
+
+    @staticmethod
     def _timestep_embedding(
         timesteps: torch.Tensor, dim: int = 256, max_period: int = 10000
     ) -> torch.Tensor:
@@ -274,20 +291,3 @@ class UNetDiffusion(nn.Module):
             )
 
         return embedding
-
-    @staticmethod
-    def _add_time_embedding(x: TensorNCHW, t: torch.Tensor) -> TensorNCHW:
-        """Concatenates time embedding across spatial dimensions.
-
-        Args:
-            x (torch.Tensor): Feature map tensor [B, C, H, W].
-            t (torch.Tensor): Time embedding tensor [B, D].
-
-        Returns:
-            torch.Tensor: Time-conditioned feature map [B, C+D, H, W].
-
-        """
-        _, _, h, w = x.shape
-        t = t.unsqueeze(-1).unsqueeze(-1).expand(-1, -1, h, w)
-
-        return torch.cat([x, t], dim=1)

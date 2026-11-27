@@ -43,6 +43,20 @@ class LatentNormaliser(nn.Module):
         """Whether the statistics have been measured over ``n_batches`` batches."""
         return bool(self.num_batches_tracked >= self.n_batches)
 
+    def denormalise(self, latent: torch.Tensor) -> torch.Tensor:
+        """Return [N, T, C, H, W] latents in their original units."""
+        std = (self.running_var + self.eps).sqrt()
+        return latent * self._shape(std, latent) + self._shape(
+            self.running_mean, latent
+        )
+
+    def normalise(self, latent: torch.Tensor) -> torch.Tensor:
+        """Return [N, T, C, H, W] latents with zero mean and unit variance."""
+        std = (self.running_var + self.eps).sqrt()
+        return (latent - self._shape(self.running_mean, latent)) / self._shape(
+            std, latent
+        )
+
     @torch.no_grad()
     def update(self, *latents: torch.Tensor) -> None:
         """Update the running statistics from [N, T, C, H, W] latents.
@@ -68,17 +82,3 @@ class LatentNormaliser(nn.Module):
     def _shape(stat: torch.Tensor, latent: torch.Tensor) -> torch.Tensor:
         """Broadcast a per-channel statistic over an [N, T, C, H, W] tensor."""
         return stat.to(latent.dtype).view(1, 1, -1, 1, 1)
-
-    def normalise(self, latent: torch.Tensor) -> torch.Tensor:
-        """Return [N, T, C, H, W] latents with zero mean and unit variance."""
-        std = (self.running_var + self.eps).sqrt()
-        return (latent - self._shape(self.running_mean, latent)) / self._shape(
-            std, latent
-        )
-
-    def denormalise(self, latent: torch.Tensor) -> torch.Tensor:
-        """Return [N, T, C, H, W] latents in their original units."""
-        std = (self.running_var + self.eps).sqrt()
-        return latent * self._shape(std, latent) + self._shape(
-            self.running_mean, latent
-        )

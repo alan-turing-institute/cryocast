@@ -62,32 +62,6 @@ class ModelService:
         self.model_: BaseModel | None = None
 
     @classmethod
-    def from_config(cls, config: DictConfig) -> "ModelService":
-        """Build a new ModelService by instantiating a model from a configuration.
-
-        Args:
-            config: The current configuration.
-
-        Returns:
-            A new ModelService instance with a model built from the provided config.
-
-        """
-        # Load the model configuration
-        builder = cls(config)
-
-        # Construct the model
-        OmegaConf.resolve(config["train"])  # resolve training config interpolations
-        log.info("Building a new '%s' model...", builder.config["model"]["_target_"])
-        builder.model_ = hydra.utils.instantiate(
-            config["model"],
-            **builder.data_context.to_kwargs(),
-            **builder.training_context.to_kwargs(),
-            _convert_="object",
-            _recursive_=False,
-        )
-        return builder
-
-    @classmethod
     def from_checkpoint(
         cls, config: DictConfig, checkpoint_file: CheckpointFile
     ) -> "ModelService":
@@ -142,6 +116,32 @@ class ModelService:
         builder._verify_model_matches_data()
         return builder
 
+    @classmethod
+    def from_config(cls, config: DictConfig) -> "ModelService":
+        """Build a new ModelService by instantiating a model from a configuration.
+
+        Args:
+            config: The current configuration.
+
+        Returns:
+            A new ModelService instance with a model built from the provided config.
+
+        """
+        # Load the model configuration
+        builder = cls(config)
+
+        # Construct the model
+        OmegaConf.resolve(config["train"])  # resolve training config interpolations
+        log.info("Building a new '%s' model...", builder.config["model"]["_target_"])
+        builder.model_ = hydra.utils.instantiate(
+            config["model"],
+            **builder.data_context.to_kwargs(),
+            **builder.training_context.to_kwargs(),
+            _convert_="object",
+            _recursive_=False,
+        )
+        return builder
+
     @property
     def config(self) -> DictConfig:
         """Get the full configuration."""
@@ -149,6 +149,11 @@ class ModelService:
             msg = "Model config has not been initialised."
             raise AttributeError(msg)
         return self.config_
+
+    @property
+    def data_context(self) -> DataContext:
+        """Get the model arguments that come from the data."""
+        return DataContext.from_data_module(self.data_module)
 
     @property
     def data_module(self) -> CommonDataModule:
@@ -177,14 +182,96 @@ class ModelService:
         return self.model_
 
     @property
-    def data_context(self) -> DataContext:
-        """Get the model arguments that come from the data."""
-        return DataContext.from_data_module(self.data_module)
-
-    @property
     def training_context(self) -> TrainingContext:
         """Get the optimizer, scheduler, loss and metric configs from the config."""
         return TrainingContext.from_config(self.config)
+
+    def evaluate(self) -> None:
+        """Evaluate a trained model."""
+        # Configure the trainer with evaluation callbacks and loggers
+        log.info("Configuring model for evaluation.")
+        trainer = self.fitter.build_trainer(
+            config=self.config["evaluate"], project="evaluate"
+        )
+        # Log evaluation details
+        log.info(
+            "Starting evaluation using %d threads across %d %s device(s).",
+            torch.get_num_threads(),
+            trainer.num_devices,
+            get_device_name(trainer.accelerator.name()),
+        )
+
+        # Evaluate the model
+        trainer.test(
+            model=self.model,
+            datamodule=self.data_module,
+        )
+
+    def train(self) -> Trainer:
+        """Train a model in a single stage.
+
+        If this ModelService was loaded from a checkpoint, training resumes from it.
+
+        Raises:
+            ValueError: If single-stage training cannot train the model.
+
+        """
+        self.model.verify_single_stage_trainable()
+        if self.checkpoint_file:
+            log.info(
+                "Resuming single-stage training from %s.", self.checkpoint_file.path
+            )
+        return self.fitter.fit(
+            self.model,
+            config=self.config["train"],
+            checkpoint_file=self.checkpoint_file,
+        )
+
+    def train_multistage(self, *, checkpoint_dir: Path | None = None) -> Trainer:
+        """Train a model in the stages that the model gives.
+
+        Each stage is trained, or its weights are loaded from a checkpoint in
+        `checkpoint_dir`. After training, the best weights are loaded into the stage.
+        The stages share their modules with the full model, so the full model gets
+        these weights too.
+
+        Args:
+            checkpoint_dir: Optional directory to load checkpoints from. If provided,
+                training will skip any resumable stage for which a checkpoint exists in
+                this directory, and load the weights from that checkpoint instead.
+                Checkpoints are named ``<stage>.epoch=<epoch>-step=<step>.ckpt``.
+
+        Returns:
+            The trainer of the last stage that trained.
+
+        Raises:
+            ValueError: If no stage trained.
+
+        """
+        trainer: Trainer | None = None
+        for stage in extract_stages(
+            self.model, self.data_context, self.training_context
+        ):
+            log.info("Preparing to train %s...", stage.name)
+            model = stage.build()
+            if checkpoint_file := self._find_stage_checkpoint(stage, checkpoint_dir):
+                log.info(
+                    "Skipping training for %s. Loaded checkpoint from %s.",
+                    stage.name,
+                    checkpoint_file.path,
+                )
+            else:
+                trainer = self.fitter.fit(
+                    model,
+                    config=self._merged_config(stage.config_key),
+                    job_stage=stage.name,
+                )
+                checkpoint_file = self._save_stage_checkpoint(trainer, stage.name)
+            model.load_state_dict(checkpoint_file.load_dict()["state_dict"])
+        if trainer is None:
+            msg = "No stage trained, so there is no trainer to return."
+            raise ValueError(msg)
+        return trainer
 
     @staticmethod
     def _find_stage_checkpoint(
@@ -295,90 +382,3 @@ class ModelService:
                 + ". Check the 'variables' and 'window' settings."
             )
             raise ValueError(msg)
-
-    def evaluate(self) -> None:
-        """Evaluate a trained model."""
-        # Configure the trainer with evaluation callbacks and loggers
-        log.info("Configuring model for evaluation.")
-        trainer = self.fitter.build_trainer(
-            config=self.config["evaluate"], project="evaluate"
-        )
-        # Log evaluation details
-        log.info(
-            "Starting evaluation using %d threads across %d %s device(s).",
-            torch.get_num_threads(),
-            trainer.num_devices,
-            get_device_name(trainer.accelerator.name()),
-        )
-
-        # Evaluate the model
-        trainer.test(
-            model=self.model,
-            datamodule=self.data_module,
-        )
-
-    def train(self) -> Trainer:
-        """Train a model in a single stage.
-
-        If this ModelService was loaded from a checkpoint, training resumes from it.
-
-        Raises:
-            ValueError: If single-stage training cannot train the model.
-
-        """
-        self.model.verify_single_stage_trainable()
-        if self.checkpoint_file:
-            log.info(
-                "Resuming single-stage training from %s.", self.checkpoint_file.path
-            )
-        return self.fitter.fit(
-            self.model,
-            config=self.config["train"],
-            checkpoint_file=self.checkpoint_file,
-        )
-
-    def train_multistage(self, *, checkpoint_dir: Path | None = None) -> Trainer:
-        """Train a model in the stages that the model gives.
-
-        Each stage is trained, or its weights are loaded from a checkpoint in
-        `checkpoint_dir`. After training, the best weights are loaded into the stage.
-        The stages share their modules with the full model, so the full model gets
-        these weights too.
-
-        Args:
-            checkpoint_dir: Optional directory to load checkpoints from. If provided,
-                training will skip any resumable stage for which a checkpoint exists in
-                this directory, and load the weights from that checkpoint instead.
-                Checkpoints are named ``<stage>.epoch=<epoch>-step=<step>.ckpt``.
-
-        Returns:
-            The trainer of the last stage that trained.
-
-        Raises:
-            ValueError: If no stage trained.
-
-        """
-        trainer: Trainer | None = None
-        for stage in extract_stages(
-            self.model, self.data_context, self.training_context
-        ):
-            log.info("Preparing to train %s...", stage.name)
-            model = stage.build()
-            if checkpoint_file := self._find_stage_checkpoint(stage, checkpoint_dir):
-                log.info(
-                    "Skipping training for %s. Loaded checkpoint from %s.",
-                    stage.name,
-                    checkpoint_file.path,
-                )
-            else:
-                trainer = self.fitter.fit(
-                    model,
-                    config=self._merged_config(stage.config_key),
-                    job_stage=stage.name,
-                )
-                checkpoint_file = self._save_stage_checkpoint(trainer, stage.name)
-            model.load_state_dict(checkpoint_file.load_dict()["state_dict"])
-        if trainer is None:
-            msg = "No stage trained, so there is no trainer to return."
-            raise ValueError(msg)
-        return trainer
