@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     from torch.nn.modules.module import _IncompatibleKeys
     from torch.optim import Optimizer
 
+
 log = logging.getLogger(__name__)
 
 
@@ -211,12 +212,218 @@ class BaseModel(LightningModule, ABC):
         return {} if not self.longitudes_fn else self.longitudes_fn()
 
     @property
+    def loss_cfg(self) -> DictConfig:
+        """Get the loss configuration."""
+        return self._loss_cfg
+
+    @loss_cfg.setter
+    def loss_cfg(self, cfg: DictConfig) -> None:
+        """Set the loss configuration and instantiate the loss function.
+
+        If a `lead_time_exponent` key is present, then the loss function will be wrapped
+        in a LeadTimeWeightedLoss with that exponent.
+        """
+        self._loss_cfg = cfg
+        self.loss_fn: torch.nn.Module = build_loss(cfg)
+
+    @property
     def needs_future_inputs(self) -> bool:
         """Whether training needs every input over the forecast steps, not just history.
 
         Future inputs are loss targets only. The model never receives them as inputs.
         """
         return False
+
+    @abstractmethod
+    def forward(self, inputs: dict[str, TensorNTCHW]) -> TensorNTCHW:
+        """Forward step of the model.
+
+        - start with multiple `NTCHW` inputs, one for each input dataset
+        - return a single `NTCHW` output representing the predicted output
+
+        Args:
+            inputs: Dictionary of dataset name to TensorNTCHW with shape (batch, n_history_steps, C_input_k, H_input_k, W_input_k)
+
+        Returns:
+            Predicted TensorNTCHW with shape (batch, n_forecast_steps, C_output, H_output, W_output)
+
+        """
+
+    @override
+    def configure_optimizers(self) -> OptimizerLRScheduler:
+        """Construct the optimizer and optional scheduler from the config."""
+        # Create the optimizer
+        optimizer: Optimizer = hydra.utils.instantiate(
+            self.optimizer_cfg,
+            params=filter(lambda p: p.requires_grad, self.parameters()),
+        )
+
+        # If no scheduler config is provided, return just the optimizer
+        if not self.scheduler_cfg:
+            return OptimizerConfig(optimizer=optimizer)
+
+        # Create the scheduler
+        scheduler: LRSchedulerTypeUnion = hydra.utils.instantiate(
+            self.scheduler_cfg, optimizer=optimizer
+        )
+
+        # Create the Lightning LRScheduler wrapper
+        lr_scheduler = LRSchedulerConfigType(
+            frequency=self.lr_scheduler_cfg.get("frequency", 1),
+            interval=self.lr_scheduler_cfg.get("interval", "epoch"),
+            monitor=self.lr_scheduler_cfg.get("monitor"),
+            name=self.lr_scheduler_cfg.get("name"),
+            reduce_on_plateau=self.lr_scheduler_cfg.get("reduce_on_plateau", False),
+            scheduler=scheduler,
+            strict=self.lr_scheduler_cfg.get("strict", True),
+        )
+
+        # Return the optimizer and scheduler
+        return OptimizerLRSchedulerConfig(
+            optimizer=optimizer,
+            lr_scheduler=lr_scheduler,
+        )
+
+    @override
+    def load_state_dict(
+        self, state_dict: Mapping[str, Any], *args: Any, **kwargs: Any
+    ) -> "_IncompatibleKeys":
+        """Load a state dict, ignoring any metric collections it contains."""
+        metric_prefixes = tuple(
+            f"{name}."
+            for name, module in self.named_modules()
+            if isinstance(module, MetricCollection)
+        )
+        return super().load_state_dict(
+            {k: v for k, v in state_dict.items() if not k.startswith(metric_prefixes)},
+            *args,
+            **kwargs,
+        )
+
+    @override
+    def on_fit_start(self) -> None:
+        """Record the data that this model is being trained on."""
+        datamodule = getattr(self.trainer, "datamodule", None)
+        training_dataset = getattr(datamodule, "training_dataset", None)
+        if training_dataset is not None:
+            self.training_metadata = Metadata.from_dataset(training_dataset)
+
+    @override
+    def on_load_checkpoint(self, checkpoint: dict[str, Any]) -> None:
+        """Restore the training metadata, if the checkpoint has any."""
+        if (metadata := checkpoint.get("training_metadata")) is not None:
+            known_fields = {field.name for field in fields(Metadata)}
+            self.training_metadata = Metadata(
+                **{k: v for k, v in metadata.items() if k in known_fields}
+            )
+
+    @override
+    def on_save_checkpoint(self, checkpoint: dict[str, Any]) -> None:
+        """Save the training metadata as plain types, so it loads with weights_only."""
+        if self.training_metadata is not None:
+            checkpoint["training_metadata"] = asdict(self.training_metadata)
+
+    @override
+    def test_step(
+        self,
+        batch: dict[str, TensorNTCHW],
+        _batch_idx: int,  # noqa: PT019
+    ) -> ModelStepOutput:
+        """Run the test step, in PyTorch eval model (i.e. no gradients).
+
+        - Separate the batch into inputs and target
+        - Run inputs through the model
+        - Update the test metrics (and climatology metrics if appropriate)
+        - Return the prediction, target and loss
+
+        Args:
+            batch: Dictionary mapping dataset name to its contents. There is one entry
+                   for each input dataset and one for the target. Each of these is a
+                   TensorNTCHW with (batch_size, n_history_steps, C, H, W).
+
+        Returns:
+            A ModelStepOutput containing the prediction, target and loss for the batch.
+
+        """
+        batch = self.process_batch(batch)
+        target = batch.pop("target")
+        prediction = self(batch)
+        loss = self.loss(prediction, target)
+
+        # Log metrics; computation will be done at epoch end
+        self.log_per_epoch("test_loss", loss, prog_bar=True)
+        self.test_metrics.update(prediction, target)
+        if "climatology" in batch:
+            self.climatology_metrics.update(batch["climatology"], target)
+
+        return ModelStepOutput(prediction, target, loss)
+
+    @override
+    def training_step(
+        self,
+        batch: dict[str, TensorNTCHW],
+        _batch_idx: int,
+    ) -> ModelStepOutput:
+        """Run the training step.
+
+        - Separate the batch into inputs and target
+        - Run inputs and target through the model
+        - Calculate the loss wrt. the target
+
+        Args:
+            batch: Dictionary mapping dataset name to its contents. There is one entry
+                   for each input dataset and one for the target. Each of these is a
+                   TensorNTCHW with (batch_size, n_history_steps, C, H, W).
+
+        Returns:
+            A ModelStepOutput containing the prediction, target and loss for the batch.
+
+        """
+        batch = self.process_batch(batch)
+        target = batch["target"].clone().detach()
+        prediction = self(batch)
+        loss = self.loss(prediction, target)
+
+        # Log metrics; computation will be done at epoch end
+        self.log_per_epoch("train_loss", loss, prog_bar=True)
+        self.train_metrics.update(prediction, target)
+
+        return ModelStepOutput(prediction, target, loss)
+
+    @override
+    def validation_step(
+        self,
+        batch: dict[str, TensorNTCHW],
+        _batch_idx: int,
+    ) -> ModelStepOutput:
+        """Run the validation step.
+
+        A batch contains one tensor for each input dataset and one for the target
+        These are [NTCHW] tensors with (batch_size, n_history_steps, C, H, W)
+
+        - Separate the batch into inputs and target
+        - Run inputs through the model
+        - Calculate and log the loss wrt. the target
+
+        Args:
+            batch: Dictionary mapping dataset name to its contents. There is one entry
+                   for each input dataset and one for the target. Each of these is a
+                   TensorNTCHW with (batch_size, n_history_steps, C, H, W).
+
+        Returns:
+            A ModelStepOutput containing the prediction, target and loss for the batch.
+
+        """
+        batch = self.process_batch(batch)
+        target = batch["target"].clone().detach()
+        prediction = self(batch)
+        loss = self.loss(prediction, target)
+
+        # Log metrics; computation will be done at epoch end
+        self.log_per_epoch("validation_loss", loss, prog_bar=True)
+        self.validation_metrics.update(prediction, target)
+
+        return ModelStepOutput(prediction, target, loss)
 
     def build_metrics(self, land_mask: torch.Tensor | None) -> MetricCollection:
         """Build a metric collection from the configured metrics.
@@ -259,94 +466,6 @@ class BaseModel(LightningModule, ABC):
             compute_groups=False,
         )
 
-    def configure_optimizers(self) -> OptimizerLRScheduler:
-        """Construct the optimizer and optional scheduler from the config."""
-        # Create the optimizer
-        optimizer: Optimizer = hydra.utils.instantiate(
-            self.optimizer_cfg,
-            params=filter(lambda p: p.requires_grad, self.parameters()),
-        )
-
-        # If no scheduler config is provided, return just the optimizer
-        if not self.scheduler_cfg:
-            return OptimizerConfig(optimizer=optimizer)
-
-        # Create the scheduler
-        scheduler: LRSchedulerTypeUnion = hydra.utils.instantiate(
-            self.scheduler_cfg, optimizer=optimizer
-        )
-
-        # Create the Lightning LRScheduler wrapper
-        lr_scheduler = LRSchedulerConfigType(
-            frequency=self.lr_scheduler_cfg.get("frequency", 1),
-            interval=self.lr_scheduler_cfg.get("interval", "epoch"),
-            monitor=self.lr_scheduler_cfg.get("monitor"),
-            name=self.lr_scheduler_cfg.get("name"),
-            reduce_on_plateau=self.lr_scheduler_cfg.get("reduce_on_plateau", False),
-            scheduler=scheduler,
-            strict=self.lr_scheduler_cfg.get("strict", True),
-        )
-
-        # Return the optimizer and scheduler
-        return OptimizerLRSchedulerConfig(
-            optimizer=optimizer,
-            lr_scheduler=lr_scheduler,
-        )
-
-    @abstractmethod
-    def forward(self, inputs: dict[str, TensorNTCHW]) -> TensorNTCHW:
-        """Forward step of the model.
-
-        - start with multiple `NTCHW` inputs, one for each input dataset
-        - return a single `NTCHW` output representing the predicted output
-
-        Args:
-            inputs: Dictionary of dataset name to TensorNTCHW with shape (batch, n_history_steps, C_input_k, H_input_k, W_input_k)
-
-        Returns:
-            Predicted TensorNTCHW with shape (batch, n_forecast_steps, C_output, H_output, W_output)
-
-        """
-
-    @override
-    def load_state_dict(
-        self, state_dict: Mapping[str, Any], *args: Any, **kwargs: Any
-    ) -> "_IncompatibleKeys":
-        """Load a state dict, ignoring any metric collections it contains."""
-        metric_prefixes = tuple(
-            f"{name}."
-            for name, module in self.named_modules()
-            if isinstance(module, MetricCollection)
-        )
-        return super().load_state_dict(
-            {k: v for k, v in state_dict.items() if not k.startswith(metric_prefixes)},
-            *args,
-            **kwargs,
-        )
-
-    @override
-    def on_fit_start(self) -> None:
-        """Record the data that this model is being trained on."""
-        datamodule = getattr(self.trainer, "datamodule", None)
-        training_dataset = getattr(datamodule, "training_dataset", None)
-        if training_dataset is not None:
-            self.training_metadata = Metadata.from_dataset(training_dataset)
-
-    @override
-    def on_load_checkpoint(self, checkpoint: dict[str, Any]) -> None:
-        """Restore the training metadata, if the checkpoint has any."""
-        if (metadata := checkpoint.get("training_metadata")) is not None:
-            known_fields = {field.name for field in fields(Metadata)}
-            self.training_metadata = Metadata(
-                **{k: v for k, v in metadata.items() if k in known_fields}
-            )
-
-    @override
-    def on_save_checkpoint(self, checkpoint: dict[str, Any]) -> None:
-        """Save the training metadata as plain types, so it loads with weights_only."""
-        if self.training_metadata is not None:
-            checkpoint["training_metadata"] = asdict(self.training_metadata)
-
     def log_per_epoch(self, name: str, value: torch.Tensor, **kwargs: Any) -> None:
         """Log a value once per epoch, averaged over steps and processes."""
         self.log(name, value, on_step=False, on_epoch=True, sync_dist=True, **kwargs)
@@ -355,21 +474,6 @@ class BaseModel(LightningModule, ABC):
         """Calculate the loss given a prediction and target."""
         return self.loss_fn(prediction, target)
 
-    @property
-    def loss_cfg(self) -> DictConfig:
-        """Get the loss configuration."""
-        return self._loss_cfg
-
-    @loss_cfg.setter
-    def loss_cfg(self, cfg: DictConfig) -> None:
-        """Set the loss configuration and instantiate the loss function.
-
-        If a `lead_time_exponent` key is present, then the loss function will be wrapped
-        in a LeadTimeWeightedLoss with that exponent.
-        """
-        self._loss_cfg = cfg
-        self.loss_fn: torch.nn.Module = build_loss(cfg)
-
     def process_batch(self, batch: dict[str, TensorNTCHW]) -> dict[str, TensorNTCHW]:
         """Process a batch before the forward pass and loss computation.
 
@@ -377,102 +481,3 @@ class BaseModel(LightningModule, ABC):
         training/validation steps. The returned dict must include a ``"target"`` key.
         """
         return batch
-
-    def test_step(
-        self,
-        batch: dict[str, TensorNTCHW],
-        _batch_idx: int,  # noqa: PT019
-    ) -> ModelStepOutput:
-        """Run the test step, in PyTorch eval model (i.e. no gradients).
-
-        - Separate the batch into inputs and target
-        - Run inputs through the model
-        - Update the test metrics (and climatology metrics if appropriate)
-        - Return the prediction, target and loss
-
-        Args:
-            batch: Dictionary mapping dataset name to its contents. There is one entry
-                   for each input dataset and one for the target. Each of these is a
-                   TensorNTCHW with (batch_size, n_history_steps, C, H, W).
-
-        Returns:
-            A ModelStepOutput containing the prediction, target and loss for the batch.
-
-        """
-        batch = self.process_batch(batch)
-        target = batch.pop("target")
-        prediction = self(batch)
-        loss = self.loss(prediction, target)
-
-        # Log metrics; computation will be done at epoch end
-        self.log_per_epoch("test_loss", loss, prog_bar=True)
-        self.test_metrics.update(prediction, target)
-        if "climatology" in batch:
-            self.climatology_metrics.update(batch["climatology"], target)
-
-        return ModelStepOutput(prediction, target, loss)
-
-    def training_step(
-        self,
-        batch: dict[str, TensorNTCHW],
-        _batch_idx: int,
-    ) -> ModelStepOutput:
-        """Run the training step.
-
-        - Separate the batch into inputs and target
-        - Run inputs and target through the model
-        - Calculate the loss wrt. the target
-
-        Args:
-            batch: Dictionary mapping dataset name to its contents. There is one entry
-                   for each input dataset and one for the target. Each of these is a
-                   TensorNTCHW with (batch_size, n_history_steps, C, H, W).
-
-        Returns:
-            A ModelStepOutput containing the prediction, target and loss for the batch.
-
-        """
-        batch = self.process_batch(batch)
-        target = batch["target"].clone().detach()
-        prediction = self(batch)
-        loss = self.loss(prediction, target)
-
-        # Log metrics; computation will be done at epoch end
-        self.log_per_epoch("train_loss", loss, prog_bar=True)
-        self.train_metrics.update(prediction, target)
-
-        return ModelStepOutput(prediction, target, loss)
-
-    def validation_step(
-        self,
-        batch: dict[str, TensorNTCHW],
-        _batch_idx: int,
-    ) -> ModelStepOutput:
-        """Run the validation step.
-
-        A batch contains one tensor for each input dataset and one for the target
-        These are [NTCHW] tensors with (batch_size, n_history_steps, C, H, W)
-
-        - Separate the batch into inputs and target
-        - Run inputs through the model
-        - Calculate and log the loss wrt. the target
-
-        Args:
-            batch: Dictionary mapping dataset name to its contents. There is one entry
-                   for each input dataset and one for the target. Each of these is a
-                   TensorNTCHW with (batch_size, n_history_steps, C, H, W).
-
-        Returns:
-            A ModelStepOutput containing the prediction, target and loss for the batch.
-
-        """
-        batch = self.process_batch(batch)
-        target = batch["target"].clone().detach()
-        prediction = self(batch)
-        loss = self.loss(prediction, target)
-
-        # Log metrics; computation will be done at epoch end
-        self.log_per_epoch("validation_loss", loss, prog_bar=True)
-        self.validation_metrics.update(prediction, target)
-
-        return ModelStepOutput(prediction, target, loss)
