@@ -1170,6 +1170,11 @@ class TestPredictionLoss:
         assert model.decoder.training is not expected_frozen
         assert model.finaliser.frozen is expected_frozen
         assert ("latent space can drift" in caplog.text) is expected_warning
+        if expected_frozen:
+            with pytest.raises(ValueError, match="decoder is frozen"):
+                model.verify_single_stage_trainable()
+        else:
+            model.verify_single_stage_trainable()
 
     def test_rejects_prediction_without_gradients(
         self, cfg_loss: DictConfig, cfg_metrics: list[dict[str, Any]]

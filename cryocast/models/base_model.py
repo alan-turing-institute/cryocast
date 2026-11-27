@@ -481,3 +481,9 @@ class BaseModel(LightningModule, ABC):
         training/validation steps. The returned dict must include a ``"target"`` key.
         """
         return batch
+
+    def verify_single_stage_trainable(self) -> None:
+        """Raise an error if single-stage training cannot train this model.
+
+        Every model can train in a single stage, unless a subclass says otherwise.
+        """
