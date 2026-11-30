@@ -324,8 +324,9 @@ class PredictionWriter(Callback):
             return
         self._write_batch(outputs)
 
-    @staticmethod
+    @classmethod
     def _field_from_outputs(
+        cls,
         outputs: Tensor | Mapping[str, Any] | None,
         key: str,
         dataset: CombinedDataset,
@@ -351,7 +352,7 @@ class PredictionWriter(Callback):
                 f"dataset: {field.shape[1]} vs {dataset.n_forecast_steps}."
             )
             raise ValueError(msg)
-        return PredictionWriter._denormalise(field, dataset)
+        return cls._denormalise(field, dataset)
 
     def _clip_to_valid_range(
         self, variable: NetCDFVariable, values: np.ndarray
