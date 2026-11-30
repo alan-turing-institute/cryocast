@@ -85,11 +85,7 @@ class LatentObjective(TrainingObjective):
             )
             raise ValueError(msg)
 
-        # Only the auxiliary losses use the decoder and the finaliser. If they are all
-        # off, freeze both.
-        if not any(self.loss_weights.values()):
-            model.decoder.freeze()
-            model.finaliser.freeze()
+        self.freeze_untrainable(model)
 
         # Without the reconstruction loss, nothing keeps the latent space and the
         # decoder compatible while they train.
@@ -105,6 +101,16 @@ class LatentObjective(TrainingObjective):
             )
 
     @override
+    def freeze_untrainable(self, model: "EncodeProcessDecode") -> None:
+        """Freeze the decoder and the finaliser if all auxiliary losses are off.
+
+        Only the auxiliary losses use the decoder and the finaliser.
+        """
+        if not any(self.loss_weights.values()):
+            model.decoder.freeze()
+            model.finaliser.freeze()
+
+    @override
     def training_step(
         self,
         model: "EncodeProcessDecode",
@@ -112,7 +118,7 @@ class LatentObjective(TrainingObjective):
         target: TensorNTCHW,
     ) -> tuple[TensorNTCHW, torch.Tensor]:
         # Encode history and future inputs into the combined latent space.
-        history_latent = model._encode_inputs(batch)
+        history_latent = model.encoders(batch)
         future_latent = self._encode_future_inputs(
             model, batch, with_grad=self.loss_weights["reconstruction"] > 0
         )
@@ -244,7 +250,7 @@ class LatentObjective(TrainingObjective):
         # Do not record gradients unless the reconstruction loss needs them. This saves
         # the memory for the encoder activations over the forecast steps.
         with torch.set_grad_enabled(with_grad and torch.is_grad_enabled()):
-            return model._encode_inputs(future_inputs)
+            return model.encoders(future_inputs)
 
     @staticmethod
     def _prediction_loss(

@@ -2,6 +2,7 @@ import logging
 from collections.abc import Sequence
 
 from torch import nn
+from typing_extensions import override
 
 from cryocast.types import TensorNCHW
 
@@ -34,6 +35,7 @@ class ResizingInterpolation(nn.Module):
         self.output_shape = (output_shape[0], output_shape[1])
         self.antialias = antialias
 
+    @override
     def forward(self, x: TensorNCHW) -> TensorNCHW:
         return nn.functional.interpolate(
             x,

@@ -2,6 +2,7 @@
 
 import torch
 from torch import Tensor, nn
+from typing_extensions import override
 
 from cryocast.types import TensorNCHW
 
@@ -36,6 +37,7 @@ class ChannelAdaptor(nn.Module):
             "channel_map", channel_map.view(out_channels, in_channels, 1, 1)
         )
 
+    @override
     def forward(self, x: TensorNCHW) -> TensorNCHW:
         """Apply the deterministic channel map to an NCHW tensor."""
         if self.out_channels == self.in_channels:

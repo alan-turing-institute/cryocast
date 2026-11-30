@@ -1,6 +1,8 @@
 from pathlib import Path
 from typing import ClassVar
 
+from typing_extensions import override
+
 from cryocast.ingestion.postprocessors import CompositePostprocessor
 from cryocast.ingestion.postprocessors.ipostprocessor import IPostprocessor
 
@@ -12,7 +14,8 @@ class _RecordingPostprocessor(IPostprocessor):
         super().__init__(base_path, dataset_name)
         self.label = label
 
-    def process(self, path_dataset: Path, *, overwrite: bool) -> None:  # noqa: ARG002
+    @override
+    def process(self, path_dataset: Path, *, overwrite: bool) -> None:
         _RecordingPostprocessor.calls.append(self.label)
 
 

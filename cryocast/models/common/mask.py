@@ -2,6 +2,7 @@ from pathlib import Path
 
 import numpy as np
 from torch import Tensor, from_numpy, nn
+from typing_extensions import override
 
 from cryocast.types import MaskType
 
@@ -56,6 +57,7 @@ class Mask(nn.Module):
             raise ValueError(msg)
         self.register_buffer("mask", mask, persistent=False)
 
+    @override
     def forward(self, x: Tensor) -> Tensor:
         """Multiply by the mask if loaded, otherwise return x unchanged."""
         mask = getattr(self, "mask", None)

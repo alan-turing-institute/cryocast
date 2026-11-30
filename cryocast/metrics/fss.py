@@ -1,6 +1,7 @@
 import torch
 import torch.nn.functional as F
 from torchmetrics import Metric
+from typing_extensions import override
 
 from cryocast.types import SEA_ICE_THRESHOLD
 
@@ -135,6 +136,7 @@ class FractionalSkillScorePerForecastDay(
             return zeros, zeros.clone()
         return mse_sum / total_area, mse_ref_sum / total_area
 
+    @override
     def update(
         self,
         preds: torch.Tensor,
@@ -173,6 +175,7 @@ class FractionalSkillScorePerForecastDay(
         self._accumulate("sum_mse_ref", mse_ref)
         self._accumulate("count", batch_count)
 
+    @override
     def compute(self) -> torch.Tensor:
         """Compute the final FSS per lead time.
 

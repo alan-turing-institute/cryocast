@@ -64,7 +64,8 @@ class LatentNormaliser(nn.Module):
         self.running_var.copy_((sq_mean - self.running_mean**2).clamp_(min=0.0))
         self.num_batches_tracked += 1
 
-    def _shape(self, stat: torch.Tensor, latent: torch.Tensor) -> torch.Tensor:
+    @staticmethod
+    def _shape(stat: torch.Tensor, latent: torch.Tensor) -> torch.Tensor:
         """Broadcast a per-channel statistic over an [N, T, C, H, W] tensor."""
         return stat.to(latent.dtype).view(1, 1, -1, 1, 1)
 

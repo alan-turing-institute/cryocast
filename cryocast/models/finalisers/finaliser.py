@@ -3,6 +3,7 @@ from pathlib import Path
 from typing import Any
 
 import torch
+from typing_extensions import override
 
 from cryocast.models.common import (
     ExponentialRelaxation,
@@ -103,6 +104,7 @@ class Finaliser(Freezable):
         # Relaxation has no weights, so the owning model sets it from its own options
         self.relaxation: ExponentialRelaxation | None = None
 
+    @override
     def forward(
         self,
         x: TensorNCHW,

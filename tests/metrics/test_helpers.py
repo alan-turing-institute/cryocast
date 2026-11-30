@@ -1,6 +1,7 @@
 import pytest
 import torch
 from torchmetrics import Metric
+from typing_extensions import override
 
 from cryocast.metrics import IceNetAccuracyPerForecastDay, LandMaskMixin
 
@@ -31,9 +32,11 @@ class TestLandMaskMixin:
             """Initialise the metric, passing on the land mask."""
             super().__init__(land_mask=land_mask)
 
+        @override
         def update(self) -> None:
             pass
 
+        @override
         def compute(self) -> None:
             pass
 

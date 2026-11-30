@@ -1,19 +1,25 @@
+import dataclasses
+from collections.abc import Callable
 from typing import Any
 
 import pytest
 import torch
 from omegaconf import DictConfig
+from typing_extensions import override
 
-from cryocast.models.multistage import DecoderStage, EncoderStage, ProcessorStage
+from cryocast.models.encoders import EncoderCollection
+from cryocast.models.multistage import DecoderStage, ProcessorStage
 from cryocast.models.objectives import LatentObjective
 from cryocast.models.processors import BaseProcessor
 from cryocast.types import (
+    DataContext,
     DataSpace,
     ProcessorOutput,
     RolloutSpace,
     RolloutStrategy,
     SkipAnchorType,
     TensorNTCHW,
+    TrainingContext,
 )
 
 
@@ -24,6 +30,7 @@ class _CaptureLatentLossProcessor(BaseProcessor):
         super().__init__(computes_loss_in_latent_space=True, **kwargs)
         self.target: TensorNTCHW | None = None
 
+    @override
     def rollout(self, x: TensorNTCHW, y: TensorNTCHW | None = None) -> ProcessorOutput:
         self.target = y
         prediction = x[:, -1:].expand(-1, self.n_forecast_steps, -1, -1, -1)
@@ -34,32 +41,10 @@ class TestProcessorStage:
     @pytest.fixture
     def processor_stage(
         self,
+        make_processor_stage: Callable[..., ProcessorStage],
         decoder_stage: DecoderStage,
-        *,
-        cfg_processor: DictConfig,
-        cfg_input_space: DictConfig,
-        cfg_output_space: DictConfig,
-        cfg_optimizer: DictConfig,
-        cfg_scheduler: DictConfig,
-        cfg_lr_scheduler: DictConfig,
-        cfg_loss: DictConfig,
-        cfg_metrics: list[dict[str, Any]],
     ) -> ProcessorStage:
-        return ProcessorStage(
-            processor=cfg_processor,
-            decoder_model=decoder_stage,
-            hemisphere="north",
-            input_spaces=[cfg_input_space],
-            n_forecast_steps=1,
-            n_history_steps=2,
-            name="test-target_processor",
-            optimizer=cfg_optimizer,
-            output_space=cfg_output_space,
-            scheduler=cfg_scheduler,
-            lr_scheduler=cfg_lr_scheduler,
-            loss=cfg_loss,
-            metrics=cfg_metrics,
-        )
+        return make_processor_stage(decoder_stage)
 
     def test_training_step_returns_prediction_target_and_loss(
         self,
@@ -151,26 +136,27 @@ class TestProcessorStage:
 
     def test_latent_target_encodes_future_inputs(
         self,
-        encoder_stage: EncoderStage,
+        make_decoder_stage: Callable[..., DecoderStage],
+        make_processor_stage: Callable[..., ProcessorStage],
+        data_context: DataContext,
+        encoders: EncoderCollection,
         *,
-        cfg_decoder: DictConfig,
         cfg_input_space: DictConfig,
     ) -> None:
-        decoder_stage = DecoderStage.from_template(
-            decoder=cfg_decoder,
-            encoders=[encoder_stage],
+        context = dataclasses.replace(
+            data_context,
             output_space=DataSpace(
                 channels=1, name=cfg_input_space["name"], shape=cfg_input_space["shape"]
             ),
-            target_dataset_name=cfg_input_space["name"],
             target_variable_indices=[2],
         )
-        processor_stage = ProcessorStage.from_template(
+        decoder_stage = make_decoder_stage(encoders, context=context)
+        processor_stage = make_processor_stage(
+            decoder_stage,
+            context=context,
             processor=DictConfig(
                 {"_target_": f"{__name__}.{_CaptureLatentLossProcessor.__name__}"}
             ),
-            decoder_model=decoder_stage,
-            rollout_strategy=RolloutStrategy.from_options(),
         )
 
         name = cfg_input_space["name"]
@@ -206,28 +192,27 @@ class TestProcessorStage:
             ),
         ],
     )
-    def test_from_template_forwards_rollout_strategy(
+    def test_keeps_rollout_strategy(
         self,
-        encoder_stage: EncoderStage,
+        make_decoder_stage: Callable[..., DecoderStage],
+        make_processor_stage: Callable[..., ProcessorStage],
+        data_context: DataContext,
+        encoders: EncoderCollection,
         *,
-        cfg_decoder: DictConfig,
         cfg_input_space: DictConfig,
-        cfg_processor: DictConfig,
         expected: RolloutStrategy,
     ) -> None:
         # Physical rollout requires the target dataset to also be a model input
-        decoder_stage = DecoderStage.from_template(
-            decoder=cfg_decoder,
-            encoders=[encoder_stage],
+        context = dataclasses.replace(
+            data_context,
             output_space=DataSpace(
                 channels=1, name=cfg_input_space["name"], shape=cfg_input_space["shape"]
             ),
-            target_dataset_name=cfg_input_space["name"],
             target_variable_indices=[2],
         )
-        processor_stage = ProcessorStage.from_template(
-            processor=cfg_processor,
-            decoder_model=decoder_stage,
+        processor_stage = make_processor_stage(
+            make_decoder_stage(encoders, context=context),
+            context=context,
             rollout_strategy=expected,
         )
 
@@ -236,56 +221,61 @@ class TestProcessorStage:
         assert processor_stage.hparams["rollout_space"] == expected.space
         assert processor_stage.hparams["skip_anchor"] == expected.anchor
 
-    def test_from_template_copies_frozen_finaliser_from_decoder_stage(
+    def test_forwards_trade_compute_for_memory(
         self,
-        encoder_stage: EncoderStage,
-        *,
+        data_context: DataContext,
+        training_context: TrainingContext,
+        decoder_stage: DecoderStage,
         cfg_processor: DictConfig,
+    ) -> None:
+        processor_stage = ProcessorStage(
+            **data_context.to_kwargs(),
+            **training_context.to_kwargs(),
+            decoder=decoder_stage.decoder,
+            encoders=decoder_stage.encoders,
+            finaliser=decoder_stage.finaliser,
+            name="processor_2_to_1",
+            processor=cfg_processor,
+            trade_compute_for_memory=True,
+        )
+
+        assert processor_stage.trade_compute_for_memory
+        assert processor_stage.processor.recompute_steps
+        # The option is saved, so that a checkpoint reloads with the same setting
+        assert processor_stage.hparams["trade_compute_for_memory"]
+
+    def test_shares_and_freezes_the_modules_of_the_decoder_stage(
+        self,
+        make_decoder_stage: Callable[..., DecoderStage],
+        make_processor_stage: Callable[..., ProcessorStage],
+        encoders: EncoderCollection,
         cfg_output_space: DictConfig,
     ) -> None:
         # The gated skip connection has weights
-        decoder_stage = DecoderStage.from_template(
-            decoder=DictConfig(
-                {"_target_": "cryocast.models.decoders.NaiveLinearDecoder"}
-            ),
-            finaliser={"skip_connection": {"method": "gated"}},
-            encoders=[encoder_stage],
-            output_space=DataSpace.from_dict(cfg_output_space),
-            target_dataset_name="target",
-            target_variable_indices=[0],
+        decoder_stage = make_decoder_stage(
+            encoders, finaliser={"skip_connection": {"method": "gated"}}
         )
-        processor_stage = ProcessorStage.from_template(
-            processor=cfg_processor,
-            decoder_model=decoder_stage,
-            rollout_strategy=RolloutStrategy.from_options(),
-        )
+        processor_stage = make_processor_stage(decoder_stage)
         target = torch.rand(
             2, 1, cfg_output_space["channels"], *cfg_output_space["shape"]
         )
 
         anchor = processor_stage._anchor_nchw(target)
 
+        assert processor_stage.encoders is decoder_stage.encoders
+        assert processor_stage.decoder is decoder_stage.decoder
+        assert processor_stage.finaliser is decoder_stage.finaliser
         # The skip connection comes from the DecoderStage, so there is an anchor
         assert anchor is not None
         assert torch.equal(anchor, target[:, -1, [0]])
-        # The skip connection weights must not train
-        assert processor_stage.finaliser.frozen
-        assert all(
-            not param.requires_grad for param in processor_stage.finaliser.parameters()
-        )
-
-    def test_encoders_and_decoder_parameters_are_frozen(
-        self, processor_stage: ProcessorStage
-    ) -> None:
-        frozen_modules = (
-            *processor_stage.encoders,
+        # Only the processor trains, so the skip connection weights must not train
+        for module in (
+            processor_stage.encoders,
             processor_stage.decoder,
-        )
-        assert all(
-            not param.requires_grad
-            for module in frozen_modules
-            for param in module.parameters()
-        )
+            processor_stage.finaliser,
+        ):
+            assert module.frozen
+            assert all(not param.requires_grad for param in module.parameters())
 
     def test_train_keeps_frozen_modules_in_eval_mode(
         self, processor_stage: ProcessorStage
@@ -300,22 +290,3 @@ class TestProcessorStage:
         assert processor_stage.training
         assert all(not encoder.training for encoder in processor_stage.encoders)
         assert not processor_stage.decoder.training
-
-    def test_from_template_builds_processor_stage_from_decoder_stage(
-        self,
-        decoder_stage: DecoderStage,
-        cfg_processor: DictConfig,
-    ) -> None:
-        processor_stage = ProcessorStage.from_template(
-            processor=cfg_processor,
-            decoder_model=decoder_stage,
-            rollout_strategy=RolloutStrategy.from_options(),
-        )
-
-        assert processor_stage.hemisphere == decoder_stage.hemisphere
-        assert processor_stage.n_forecast_steps == decoder_stage.n_forecast_steps
-        assert processor_stage.n_history_steps == decoder_stage.n_history_steps
-        assert processor_stage.name == (
-            f"processor_{decoder_stage.n_history_steps}_to_"
-            f"{decoder_stage.n_forecast_steps}"
-        )

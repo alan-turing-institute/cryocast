@@ -10,40 +10,26 @@ CHANNELS = 2
 
 
 class TestLatentNormaliser:
-    def test_first_update_uses_batch_statistics(
+    def test_first_update_fits_batch(
         self,
         make_latents: Callable[..., torch.Tensor],
         per_channel_stats: Callable[[torch.Tensor], tuple[torch.Tensor, torch.Tensor]],
     ) -> None:
+        """One update stores the batch statistics, which normalise it exactly."""
         normaliser = LatentNormaliser(CHANNELS)
         latent = make_latents()
         normaliser.update(latent)
+
         mean, std = per_channel_stats(latent)
         torch.testing.assert_close(normaliser.running_mean, mean)
         torch.testing.assert_close(normaliser.running_var, std**2)
         assert int(normaliser.num_batches_tracked) == 1
 
-    def test_normalised_latents_have_zero_mean_and_unit_std(
-        self,
-        make_latents: Callable[..., torch.Tensor],
-        per_channel_stats: Callable[[torch.Tensor], tuple[torch.Tensor, torch.Tensor]],
-    ) -> None:
-        normaliser = LatentNormaliser(CHANNELS)
-        latent = make_latents()
-        normaliser.update(latent)
-        mean, std = per_channel_stats(normaliser.normalise(latent))
+        normalised = normaliser.normalise(latent)
+        mean, std = per_channel_stats(normalised)
         torch.testing.assert_close(mean, torch.zeros(CHANNELS), atol=1e-5, rtol=0)
         torch.testing.assert_close(std, torch.ones(CHANNELS), atol=1e-4, rtol=0)
-
-    def test_denormalise_inverts_normalise(
-        self, make_latents: Callable[..., torch.Tensor]
-    ) -> None:
-        normaliser = LatentNormaliser(CHANNELS)
-        latent = make_latents()
-        normaliser.update(latent)
-        torch.testing.assert_close(
-            normaliser.denormalise(normaliser.normalise(latent)), latent
-        )
+        torch.testing.assert_close(normaliser.denormalise(normalised), latent)
 
     def test_updates_average_all_batches(
         self,
@@ -80,7 +66,9 @@ class TestLatentNormaliser:
     ) -> None:
         normaliser = LatentNormaliser(CHANNELS, n_batches=2)
         normaliser.update(make_latents(mean=(0.0, 0.0)))
+        assert not normaliser.is_fitted
         normaliser.update(make_latents(mean=(4.0, 2.0), seed=1))
+        assert normaliser.is_fitted
         state = {k: v.clone() for k, v in normaliser.state_dict().items()}
         normaliser.update(make_latents(mean=(100.0, 100.0), seed=2))
         for key, value in normaliser.state_dict().items():
@@ -109,15 +97,6 @@ class TestLatentNormaliser:
             restored.normalise(latent), normaliser.normalise(latent)
         )
 
-    def test_is_fitted_after_n_batches(
-        self, make_latents: Callable[..., torch.Tensor]
-    ) -> None:
-        normaliser = LatentNormaliser(CHANNELS, n_batches=2)
-        normaliser.update(make_latents())
-        assert not normaliser.is_fitted
-        normaliser.update(make_latents(seed=1))
-        assert normaliser.is_fitted
-
     def test_ema_averaging_keeps_fitted_statistics(
         self, make_latents: Callable[..., torch.Tensor]
     ) -> None:
@@ -134,7 +113,7 @@ class TestLatentNormaliser:
             assert torch.equal(value, normaliser.state_dict()[name])
         assert averaged.module.is_fitted
 
-    @pytest.mark.parametrize("n_batches", [0, -1])
+    @pytest.mark.parametrize("n_batches", [0, -1], ids=["zero", "negative"])
     def test_invalid_n_batches_raises(self, n_batches: int) -> None:
         with pytest.raises(ValueError, match="n_batches must be at least 1"):
             LatentNormaliser(CHANNELS, n_batches=n_batches)

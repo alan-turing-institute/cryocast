@@ -3,6 +3,7 @@
 from typing import Any
 
 from torch import Tensor, nn
+from typing_extensions import override
 
 from .channel_adaptor import ChannelAdaptor
 
@@ -70,6 +71,7 @@ class ResidualDownsample(nn.Module):
             else None
         )
 
+    @override
     def forward(self, x: Tensor) -> Tensor:
         """Apply the parametric block plus its residual shortcut to x."""
         if self.shortcut is None:

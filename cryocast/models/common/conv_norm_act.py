@@ -1,4 +1,5 @@
 from torch import Tensor, nn
+from typing_extensions import override
 
 from .activations import ACTIVATION_FROM_NAME
 from .normalisations import normalisation_from_name
@@ -51,6 +52,7 @@ class ConvNormAct(nn.Module):
             nn.Dropout2d(dropout_rate) if dropout_rate > 0 else nn.Identity(),
         )
 
+    @override
     def forward(self, x: Tensor) -> Tensor:
         """Apply ConvNormAct block to input tensor."""
         return self.block(x)

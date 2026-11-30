@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from lightning.pytorch.loggers.logger import Logger
+from typing_extensions import override
 
 from cryocast.utils import sanitise_filename
 
@@ -31,7 +32,7 @@ class LocalFileLogger(Logger):
             save_dir: Directory to write `metrics.jsonl`, `images/`, and `videos/` to.
             name: Logger name, returned by the `name` property.
             _kwargs: Ignored. Absorbs `job_type`/`project` etc. passed by
-                `ModelService.build_trainer`, which are only meaningful for W&B.
+                `ModelFitter.build_trainer`, which are only meaningful for W&B.
 
         """
         super().__init__()
@@ -43,24 +44,29 @@ class LocalFileLogger(Logger):
         log.info("Run data is logged locally in %s", self._save_dir)
 
     @property
+    @override
     def name(self) -> str:
         """Return the logger name."""
         return self._name
 
     @property
+    @override
     def version(self) -> str:
         """Return a fixed version, since this logger does not manage run versioning."""
         return "0"
 
     @property
+    @override
     def save_dir(self) -> str:
         """Return the root directory this logger writes to."""
         return str(self._save_dir)
 
-    def log_hyperparams(self, params: Any, *args: Any, **kwargs: Any) -> None:  # noqa: ANN401
+    @override
+    def log_hyperparams(self, params: Any, *args: Any, **kwargs: Any) -> None:
         """Do nothing; hyperparameters are already saved as `model_config.yaml`."""
         del params, args, kwargs
 
+    @override
     def log_metrics(self, metrics: dict[str, float], step: int | None = None) -> None:
         """Append a JSON line of metrics to `metrics.jsonl`."""
         self._save_dir.mkdir(parents=True, exist_ok=True)
