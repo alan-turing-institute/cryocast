@@ -48,11 +48,10 @@ class EncoderStage(BaseModel):
             }
         )
 
-        LeadTimeWeightedLoss.warn_if_single_step(
-            self.loss_fn,
-            type(self).__name__,
-            "It is still applied in the processor stage.",
-        )
+        if isinstance(self.loss_fn, LeadTimeWeightedLoss):
+            self.loss_fn.warn_single_step(
+                type(self).__name__, "It is still applied in the processor stage."
+            )
 
         # Encode from a single raw input space to a latent space
         self.encoder = encoder.unfreeze()

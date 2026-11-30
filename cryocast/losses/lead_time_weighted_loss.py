@@ -110,22 +110,18 @@ class LeadTimeWeightedLoss(nn.Module):
                 )
         return self._weights_cache[cache_key]
 
-    @staticmethod
-    def warn_if_single_step(loss_fn: nn.Module, owner: str, note: str) -> None:
+    def warn_single_step(self, owner: str, note: str) -> None:
         """Warn that lead-time weighting has no effect on a single-step training loss.
 
         Args:
-            loss_fn: The loss function. There is a warning only if it is lead-time
-                weighted.
             owner: The name of the model or loss that trains on a single time step.
             note: Where the lead-time weighting still applies.
 
         """
-        if isinstance(loss_fn, LeadTimeWeightedLoss):
-            log.warning(
-                "lead_time_exponent=%s has no effect on %s, which trains on a single "
-                "time step. %s",
-                loss_fn.exponent,
-                owner,
-                note,
-            )
+        log.warning(
+            "lead_time_exponent=%s has no effect on %s, which trains on a single "
+            "time step. %s",
+            self.exponent,
+            owner,
+            note,
+        )

@@ -43,11 +43,10 @@ class DecoderStage(BaseModel):
         """
         super().__init__(**kwargs)
 
-        LeadTimeWeightedLoss.warn_if_single_step(
-            self.loss_fn,
-            type(self).__name__,
-            "It is still applied in the processor stage.",
-        )
+        if isinstance(self.loss_fn, LeadTimeWeightedLoss):
+            self.loss_fn.warn_single_step(
+                type(self).__name__, "It is still applied in the processor stage."
+            )
 
         # We require at least two history steps to train the decoder
         if self.n_history_steps < 2:  # noqa: PLR2004

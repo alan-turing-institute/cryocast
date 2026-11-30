@@ -159,9 +159,8 @@ class DiffusionProcessor(BaseProcessor):
             raise ValueError(msg)
         self.prediction_loss_cutoff = prediction_loss_cutoff
 
-        if use_autoregressive:
-            LeadTimeWeightedLoss.warn_if_single_step(
-                self.loss_fn,
+        if use_autoregressive and isinstance(self.loss_fn, LeadTimeWeightedLoss):
+            self.loss_fn.warn_single_step(
                 "the autoregressive DDPM training loss",
                 "Validation and test losses are still lead-time weighted.",
             )
