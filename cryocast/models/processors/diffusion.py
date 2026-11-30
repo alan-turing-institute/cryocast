@@ -175,7 +175,6 @@ class DiffusionProcessor(BaseProcessor):
         diffused_channels = (
             c_combined if use_autoregressive else c_combined * self.n_forecast_steps
         )
-        self.diffused_channels = diffused_channels
 
         self.model = UNetDiffusion(
             input_channels=cond_channels,

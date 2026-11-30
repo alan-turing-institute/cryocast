@@ -2,7 +2,6 @@ import logging
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, fields
-from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -201,14 +200,6 @@ class BaseModel(LightningModule, ABC):
         # Convert hyperparameters to plain Python types, to make checkpoints portable
         for key, value in self.hparams.items():
             self.hparams[key] = to_plain_types(value)
-
-    @cached_property
-    def latitudes(self) -> dict[str, list[float]]:
-        return {} if not self.latitudes_fn else self.latitudes_fn()
-
-    @cached_property
-    def longitudes(self) -> dict[str, list[float]]:
-        return {} if not self.longitudes_fn else self.longitudes_fn()
 
     @property
     def loss_cfg(self) -> DictConfig:

@@ -1,5 +1,5 @@
 import logging
-from typing import Any, ClassVar, NoReturn
+from typing import Any, NoReturn
 
 import torch
 import torch.nn.functional as F
@@ -57,9 +57,6 @@ class DDPM(BaseModel):
         TensorNTCHW with shape (batch_size, n_forecast_steps * n_output_channels, height, width)
         - Forecasted outputs per timestep and channel, flattened along the channel dimension
     """
-
-    # Parameters that should be excluded from hyperparameter logging
-    ignored_hparams: ClassVar[frozenset[str]] = BaseModel.ignored_hparams | {"mask_dir"}
 
     def __init__(  # noqa: PLR0913
         self,

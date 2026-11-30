@@ -1,10 +1,7 @@
-import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 
 from cryocast.models import BaseModel
-
-log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)

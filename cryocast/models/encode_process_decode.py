@@ -50,7 +50,6 @@ class EncodeProcessDecode(BaseModel):
         "decoder",
         "encoders",
         "finaliser",
-        "mask_dir",
         "processor",
     }
 
