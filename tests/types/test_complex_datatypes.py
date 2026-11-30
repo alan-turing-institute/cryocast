@@ -376,6 +376,17 @@ class TestTrainingContext:
         }
         assert all(type(value) in {dict, list} for value in kwargs.values())
 
+    def test_from_config_allows_null_scheduler(self) -> None:
+        config = OmegaConf.create(
+            {
+                "loss": {},
+                "reporting": {"metrics": []},
+                "train": {"lr_scheduler": {}, "optimizer": {}, "scheduler": None},
+            }
+        )
+
+        assert TrainingContext.from_config(config).to_kwargs()["scheduler"] is None
+
     def test_to_kwargs_gives_each_model_its_own_copies(self) -> None:
         context = TrainingContext(
             loss={"_target_": "torch.nn.MSELoss"},

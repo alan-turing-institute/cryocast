@@ -435,7 +435,7 @@ class TrainingContext:
     lr_scheduler: Mapping[str, Any]
     metrics: Sequence[Mapping[str, Any]]
     optimizer: Mapping[str, Any]
-    scheduler: Mapping[str, Any]
+    scheduler: Mapping[str, Any] | None
 
     @classmethod
     def from_config(cls, config: DictConfig) -> "TrainingContext":
@@ -449,7 +449,11 @@ class TrainingContext:
             lr_scheduler=to_plain(config["train"]["lr_scheduler"]),
             metrics=to_plain(config["reporting"]["metrics"]),
             optimizer=to_plain(config["train"]["optimizer"]),
-            scheduler=to_plain(config["train"]["scheduler"]),
+            scheduler=(
+                None
+                if config["train"]["scheduler"] is None
+                else to_plain(config["train"]["scheduler"])
+            ),
         )
 
     def to_kwargs(self) -> dict[str, Any]:
