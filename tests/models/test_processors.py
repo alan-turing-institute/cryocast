@@ -617,7 +617,7 @@ class TestDDPMProcessor:
         test_lead_time_exponent: float | None,
         expect_warning: bool,
     ) -> None:
-        with caplog.at_level(logging.WARNING, logger="cryocast.models.processors"):
+        with caplog.at_level(logging.WARNING, logger="cryocast.losses"):
             self._make_processor(
                 n_forecast_steps=2,
                 n_history_steps=1,

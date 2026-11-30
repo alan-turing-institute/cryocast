@@ -112,13 +112,11 @@ class DDPM(BaseModel):
         self.use_autoregressive = use_autoregressive
         self.osisaf_key = self.output_space.name
 
-        # Autoregressive training only optimises one forecast step at a time
-        if use_autoregressive and isinstance(self.loss_fn, LeadTimeWeightedLoss):
-            log.warning(
-                "lead_time_exponent=%s has no effect on the autoregressive DDPM "
-                "training loss, which is computed on a single forecast step. "
+        if use_autoregressive:
+            LeadTimeWeightedLoss.warn_if_single_step(
+                self.loss_fn,
+                "the autoregressive DDPM training loss",
                 "Validation and test losses are still lead-time weighted.",
-                self.loss_fn.exponent,
             )
 
         # Bound sampled output into [0, 1] before masking.

@@ -215,16 +215,7 @@ class TestDecoderStage:
         with pytest.raises(ValueError, match=match):
             make_decoder_stage(encoders, context=context)
 
-    def test_encoder_parameters_are_frozen(self, decoder_stage: DecoderStage) -> None:
-        assert all(
-            not param.requires_grad
-            for encoder in decoder_stage.encoders
-            for param in encoder.parameters()
-        )
-
-    def test_train_keeps_frozen_encoders_in_eval_mode(
-        self, decoder_stage: DecoderStage
-    ) -> None:
+    def test_freezes_encoders(self, decoder_stage: DecoderStage) -> None:
         decoder_stage.eval()
         for encoder in decoder_stage.encoders:
             encoder.train()
@@ -232,7 +223,10 @@ class TestDecoderStage:
         decoder_stage.train()
 
         assert decoder_stage.training
-        assert all(not encoder.training for encoder in decoder_stage.encoders)
+        for encoder in decoder_stage.encoders:
+            assert encoder.frozen
+            assert not encoder.training
+            assert all(not param.requires_grad for param in encoder.parameters())
 
     def test_trains_the_modules_it_is_given(
         self,

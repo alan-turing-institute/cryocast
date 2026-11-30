@@ -1,4 +1,3 @@
-import logging
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from typing_extensions import override
@@ -11,8 +10,6 @@ if TYPE_CHECKING:
     from cryocast.models.decoders import BaseDecoder
     from cryocast.models.encoders import EncoderCollection
     from cryocast.models.finalisers import Finaliser
-
-logger = logging.getLogger(__name__)
 
 
 class DecoderStage(BaseModel):
@@ -46,14 +43,11 @@ class DecoderStage(BaseModel):
         """
         super().__init__(**kwargs)
 
-        # This stage trains on a single time step so lead-time weighting is a no-op
-        if isinstance(self.loss_fn, LeadTimeWeightedLoss):
-            logger.warning(
-                "lead_time_exponent=%s has no effect on %s, which trains on a single "
-                "time step. It is still applied in the processor stage.",
-                self.loss_fn.exponent,
-                type(self).__name__,
-            )
+        LeadTimeWeightedLoss.warn_if_single_step(
+            self.loss_fn,
+            type(self).__name__,
+            "It is still applied in the processor stage.",
+        )
 
         # We require at least two history steps to train the decoder
         if self.n_history_steps < 2:  # noqa: PLR2004

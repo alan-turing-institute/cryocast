@@ -508,7 +508,7 @@ class TestModelService:
 
         assert calls_before_fit == [call(include=expected)]
 
-    def test_train_single_stage_encode_process_decode(self) -> None:
+    def test_train_single_stage(self) -> None:
         service = ModelService.__new__(ModelService)
         service.model_ = MagicMock(spec=EncodeProcessDecode)
         service.config_ = DictConfig({"train": "train_config"})
@@ -537,20 +537,6 @@ class TestModelService:
             service.train()
 
         mock_fit.assert_not_called()
-
-    def test_train_single_stage(self) -> None:
-        service = ModelService.__new__(ModelService)
-        service.model_ = MagicMock()
-        service.config_ = DictConfig({"train": "train_config"})
-        service.checkpoint_file = None
-
-        mock_fit = MagicMock()
-        service.fitter_ = MagicMock(fit=mock_fit)
-        service.train()
-
-        mock_fit.assert_called_once_with(
-            service.model_, config="train_config", checkpoint_file=None
-        )
 
     def test_train_resumes_from_loaded_checkpoint(self, tmp_path: Path) -> None:
         """Resume training from the checkpoint that the model was loaded from."""

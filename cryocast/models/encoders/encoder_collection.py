@@ -139,10 +139,3 @@ class EncoderCollection(Freezable):
         return torch.cat(
             [encoder.rollout(inputs[encoder.name]) for encoder in self], dim=2
         )
-
-    @override
-    def freeze(self) -> Self:
-        """Freeze each encoder, so that each one also reports `frozen`."""
-        for encoder in self:
-            encoder.freeze()
-        return super().freeze()

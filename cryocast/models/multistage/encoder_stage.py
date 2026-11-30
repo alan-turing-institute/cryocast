@@ -1,4 +1,3 @@
-import logging
 from typing import TYPE_CHECKING, Any, ClassVar
 
 import hydra
@@ -12,8 +11,6 @@ from cryocast.types import TensorNTCHW
 if TYPE_CHECKING:
     from cryocast.models.decoders import BaseDecoder
     from cryocast.models.encoders import BaseEncoder
-
-logger = logging.getLogger(__name__)
 
 
 class EncoderStage(BaseModel):
@@ -51,14 +48,11 @@ class EncoderStage(BaseModel):
             }
         )
 
-        # This stage trains on a single time step so lead-time weighting is a no-op
-        if isinstance(self.loss_fn, LeadTimeWeightedLoss):
-            logger.warning(
-                "lead_time_exponent=%s has no effect on %s, which trains on a single "
-                "time step. It is still applied in the processor stage.",
-                self.loss_fn.exponent,
-                type(self).__name__,
-            )
+        LeadTimeWeightedLoss.warn_if_single_step(
+            self.loss_fn,
+            type(self).__name__,
+            "It is still applied in the processor stage.",
+        )
 
         # Encode from a single raw input space to a latent space
         self.encoder = encoder.unfreeze()

@@ -639,25 +639,27 @@ class TestEncodeProcessDecode:
         assert all(p.requires_grad for e in model.encoders for p in e.parameters())
         assert not processor.target.requires_grad
 
-    @pytest.mark.parametrize("test_key", ["reconstruction", "prediction"])
-    def test_init_rejects_negative_loss_weight(
-        self, cfg_loss: DictConfig, cfg_metrics: list[dict[str, Any]], test_key: str
+    @pytest.mark.parametrize(
+        ("test_weights", "expected_match"),
+        [
+            ({"reconstruction": -1.0}, "reconstruction must not be negative"),
+            ({"prediction": -1.0}, "prediction must not be negative"),
+            ({"autoencodr": 1.0}, "Unknown loss_weights"),
+        ],
+        ids=["negative-reconstruction", "negative-prediction", "unknown-key"],
+    )
+    def test_init_rejects_invalid_loss_weights(
+        self,
+        cfg_loss: DictConfig,
+        cfg_metrics: list[dict[str, Any]],
+        test_weights: dict[str, float],
+        expected_match: str,
     ) -> None:
-        with pytest.raises(ValueError, match=f"{test_key} must not be negative"):
+        with pytest.raises(ValueError, match=expected_match):
             _oracle_model(
                 cfg_loss=cfg_loss,
                 cfg_metrics=cfg_metrics,
-                loss_weights={test_key: -1.0},
-            )
-
-    def test_init_rejects_unknown_loss_weight(
-        self, cfg_loss: DictConfig, cfg_metrics: list[dict[str, Any]]
-    ) -> None:
-        with pytest.raises(ValueError, match="Unknown loss_weights"):
-            _oracle_model(
-                cfg_loss=cfg_loss,
-                cfg_metrics=cfg_metrics,
-                loss_weights={"autoencodr": 1.0},
+                loss_weights=test_weights,
             )
 
     @pytest.mark.parametrize(

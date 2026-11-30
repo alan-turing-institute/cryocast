@@ -155,7 +155,7 @@ class TestDDPM:
         test_lead_time_exponent: float | None,
         expect_warning: bool,
     ) -> None:
-        with caplog.at_level(logging.WARNING, logger="cryocast.models.ddpm"):
+        with caplog.at_level(logging.WARNING, logger="cryocast.losses"):
             self._make_model(
                 OmegaConf.create(
                     {

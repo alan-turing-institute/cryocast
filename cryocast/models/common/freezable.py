@@ -19,10 +19,10 @@ class Freezable(nn.Module):
         return super().train(mode and not self.frozen)
 
     def freeze(self) -> Self:
-        """Freeze this module's parameters and switch it to eval mode."""
+        """Freeze this module and every module inside it, and switch to eval mode."""
         for parameter in self.parameters():
             parameter.requires_grad = False
-        self.frozen = True
+        self._set_frozen(frozen=True)
         return self.eval()
 
     def unfreeze(self) -> Self:
@@ -33,7 +33,11 @@ class Freezable(nn.Module):
         """
         for parameter in self.parameters():
             parameter.requires_grad = True
+        self._set_frozen(frozen=False)
+        return self
+
+    def _set_frozen(self, *, frozen: bool) -> None:
+        """Set `frozen` on this module and on every `Freezable` inside it."""
         for module in self.modules():
             if isinstance(module, Freezable):
-                module.frozen = False
-        return self
+                module.frozen = frozen
