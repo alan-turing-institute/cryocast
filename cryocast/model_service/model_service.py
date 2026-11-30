@@ -233,7 +233,7 @@ class ModelService:
         Each stage is trained, or its weights are loaded from a checkpoint in
         `checkpoint_dir`. After training, the best weights are loaded into the stage.
         The stages share their modules with the full model, so the full model gets
-        these weights too.
+        these weights too. A stage with no trainable parameters is skipped.
 
         Args:
             checkpoint_dir: Optional directory to load checkpoints from. If provided,
@@ -254,6 +254,14 @@ class ModelService:
         ):
             log.info("Preparing to train %s...", stage.name)
             model = stage.build()
+            # Completely linear encoders are parameter-free. Attempting to train them in
+            # isolation will cause the optimizer to throw an empty parameter list error.
+            if not any(p.requires_grad for p in model.parameters()):
+                log.info(
+                    "Skipping training for %s as it has no trainable parameters.",
+                    stage.name,
+                )
+                continue
             if checkpoint_file := self._find_stage_checkpoint(stage, checkpoint_dir):
                 log.info(
                     "Skipping training for %s. Loaded checkpoint from %s.",

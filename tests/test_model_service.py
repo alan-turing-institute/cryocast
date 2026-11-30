@@ -160,9 +160,14 @@ def _build_stages(service: ModelService, *, last: str) -> dict[str, BaseModel]:
     return models
 
 
-def _stage(name: str, *, resumable: bool = True) -> tuple[TrainingStage, MagicMock]:
+def _stage(
+    name: str, *, resumable: bool = True, trainable: bool = True
+) -> tuple[TrainingStage, MagicMock]:
     """Return a stage and the fake model that it builds."""
     model = MagicMock()
+    model.parameters.return_value = [
+        torch.nn.Parameter(torch.ones(1), requires_grad=trainable)
+    ]
     return TrainingStage(name, f"{name}_key", lambda: model, resumable), model
 
 
@@ -668,6 +673,33 @@ class TestModelService:
         torch.testing.assert_close(
             always_model.load_state_dict.call_args.args[0], {"w": torch.ones(1)}
         )
+        assert result is trainer
+
+    def test_train_multistage_skips_stages_without_trainable_parameters(
+        self, tmp_path: Path
+    ) -> None:
+        """Do not fit or load a stage that has no trainable parameters."""
+        trainer = MagicMock()
+        fit = MagicMock(return_value=trainer)
+        frozen, frozen_model = _stage("a", trainable=False)
+        trainable, trainable_model = _stage("b")
+        service = _staged_service(fit=fit)
+        saved = _write_checkpoint(tmp_path / "saved.ckpt", {"w": torch.ones(1)})
+
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(EXTRACT_STAGES, lambda *_args: [frozen, trainable])
+            mp.setattr(
+                service,
+                "_save_stage_checkpoint",
+                MagicMock(return_value=CheckpointFile(saved)),
+            )
+            result = service.train_multistage()
+
+        fit.assert_called_once_with(
+            trainable_model, config=service._merged_config("b_key"), job_stage="b"
+        )
+        frozen_model.load_state_dict.assert_not_called()
+        trainable_model.load_state_dict.assert_called_once()
         assert result is trainer
 
     def test_train_multistage_raises_if_no_stage_trained(self, tmp_path: Path) -> None:
