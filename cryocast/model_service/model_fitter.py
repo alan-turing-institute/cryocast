@@ -62,7 +62,7 @@ class ModelFitter:
             / f"run-{get_timestamp()}-{generate_id()}"
         )
 
-    def build_trainer(  # noqa: C901, PLR0912
+    def build_trainer(  # noqa: C901
         self,
         *,
         config: DictConfig,
@@ -89,21 +89,22 @@ class ModelFitter:
             log.warning("No callbacks have been set for the trainer.")
 
         # Setup Lightning loggers — only pass job_type/project to W&B loggers.
-        extra_loggers = []
-        logger_configs = self.config.get("reporting", {}).get("loggers", {})
-        for logger_config in logger_configs.values():
-            is_wandb = logger_config.get("_target_", "").split(".")[-1] == "WandbLogger"
-            if is_wandb:
-                extra_loggers.append(
-                    hydra.utils.instantiate(
-                        logger_config,
-                        job_type="multistage" if job_stage else "single-stage",
-                        project=project,
-                        _convert_="all",
-                    )
-                )
-            else:
-                extra_loggers.append(hydra.utils.instantiate(logger_config))
+        logger_configs = self.config.get("reporting", {}).get("loggers", {}).values()
+        extra_loggers = [
+            hydra.utils.instantiate(
+                logger_config,
+                **(
+                    {
+                        "job_type": "multistage" if job_stage else "single-stage",
+                        "project": project,
+                        "_convert_": "all",
+                    }
+                    if logger_config.get("_target_", "").split(".")[-1] == "WandbLogger"
+                    else {}
+                ),
+            )
+            for logger_config in logger_configs
+        ]
         if not extra_loggers:
             log.warning("No loggers have been set for the trainer.")
 
