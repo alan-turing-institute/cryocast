@@ -71,14 +71,6 @@ class LiteMLA(nn.Module):
         )
         self.proj = nn.Conv2d(channels * (1 + len(scales)), channels, kernel_size=1)
 
-    @override
-    def forward(self, x: Tensor) -> Tensor:
-        """Apply multi-scale ReLU linear attention to x."""
-        qkv = self.qkv(x)
-        multi_scale_qkv = [qkv, *(scale_conv(qkv) for scale_conv in self.scale_convs)]
-        out = torch.cat([self.relu_linear_attention(q) for q in multi_scale_qkv], dim=1)
-        return self.proj(out)
-
     def relu_linear_attention(self, qkv: Tensor) -> Tensor:
         """Apply ReLU linear attention to a single [N, 3*C, H, W] q/k/v projection."""
         # The spatial reductions overflow in FP16 so we compute them in FP32 without
@@ -102,3 +94,11 @@ class LiteMLA(nn.Module):
         # denominator shape: [N, heads, 1, H*W]
         denominator = torch.einsum("bhdn,bhd->bhn", q, k_norm).unsqueeze(2) + self.eps
         return (numerator / denominator).reshape(n, self.heads * self.head_dim, h, w)
+
+    @override
+    def forward(self, x: Tensor) -> Tensor:
+        """Apply multi-scale ReLU linear attention to x."""
+        qkv = self.qkv(x)
+        multi_scale_qkv = [qkv, *(scale_conv(qkv) for scale_conv in self.scale_convs)]
+        out = torch.cat([self.relu_linear_attention(q) for q in multi_scale_qkv], dim=1)
+        return self.proj(out)

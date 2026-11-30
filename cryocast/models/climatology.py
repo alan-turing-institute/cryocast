@@ -27,6 +27,11 @@ class Climatology(BaseModel):
         self.model = nn.Identity()
 
     @override
+    def configure_optimizers(self) -> OptimizerLRScheduler:
+        """Climatology model does not need an optimizer."""
+        return None
+
+    @override
     def forward(self, inputs: dict[str, TensorNTCHW]) -> TensorNTCHW:
         """Forward step of the model.
 
@@ -35,8 +40,3 @@ class Climatology(BaseModel):
         [batch, n_forecast_steps, C_target, H_target, W_target].
         """
         return inputs["climatology"]
-
-    @override
-    def configure_optimizers(self) -> OptimizerLRScheduler:
-        """Climatology model does not need an optimizer."""
-        return None

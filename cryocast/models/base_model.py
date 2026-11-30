@@ -37,7 +37,6 @@ if TYPE_CHECKING:
     from torch.nn.modules.module import _IncompatibleKeys
     from torch.optim import Optimizer
 
-
 log = logging.getLogger(__name__)
 
 

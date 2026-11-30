@@ -199,102 +199,17 @@ class DiffusionProcessor(BaseProcessor):
             LatentNormaliser(c_combined) if normalise_latents else None
         )
 
-    @property
-    def uses_ddpm_sampler(self) -> bool:
-        """Whether inference uses ancestral DDPM sampling over every timestep."""
-        return self.ddim_steps == self.timesteps and self.eta == 1.0
-
-    @override
-    def rollout(
-        self,
-        x: TensorNTCHW,
-        y: TensorNTCHW | None = None,
-    ) -> ProcessorOutput:
-        """Run the diffusion process in latent space.
-
-        Dispatches between two execution paths:
-
-        1. Training path (``y`` provided):
-        - Adds noise to the encoded future inputs at a random diffusion timestep.
-        - Predicts v conditioned on the encoded history.
-        - Returns a v-prediction loss inside ``ProcessorOutput``, computed
-          by ``self.loss_fn`` (the configured loss).
-
-        2. Inference path (``y`` is None):
-        - Runs reverse diffusion from Gaussian noise conditioned on the encoded history.
-        - Autoregressive or parallel depending on ``self.use_autoregressive``.
-
-        Args:
-            x (TensorNTCHW): Encoded history tensor of shape
-                (B, n_history_steps, n_latent_channels_total, H, W).
-            y (TensorNTCHW | None): During training: encoded forecast-step
-                inputs of shape (B, n_forecast_steps, n_latent_channels_total, H, W).
-                Otherwise: None.
-
-        Returns:
-            ProcessorOutput:
-            - prediction: (B, n_forecast_steps, n_latent_channels_total, H, W) at
-                inference. During training, the predicted x_0 with gradients,
-                with only one forecast step in autoregressive mode.
-            - loss: v-prediction loss from ``self.loss_fn`` (training only,
-                otherwise None)
-            - sample_mask: samples for the prediction loss (training only,
-                otherwise None)
-
-        """
-        if y is not None:
-            return self._rollout_training(x, y)
-        return self._rollout_inference(x)
-
-    def set_sampler(self, *, ddim_steps: int | None = None, eta: float = 1.0) -> None:
-        """Choose how the reverse diffusion process is run at inference time.
-
-        This does not change the network weights, so it can be called on a
-        processor loaded from any checkpoint.
-
-        Args:
-            ddim_steps (int | None): Number of timesteps visited when sampling.
-                Must satisfy ``1 <= ddim_steps <= timesteps``. ``None`` means
-                ``timesteps``.
-            eta (float): Sampling stochasticity in ``[0, 1]``.
-
-        Raises:
-            ValueError: If ``ddim_steps`` or ``eta`` is out of range.
-
-        """
-        if ddim_steps is None:
-            ddim_steps = self.timesteps
-        if not 1 <= ddim_steps <= self.timesteps:
-            msg = (
-                f"ddim_steps={ddim_steps} must be in the range "
-                f"[1, timesteps={self.timesteps}]."
-            )
-            raise ValueError(msg)
-        if not 0.0 <= eta <= 1.0:
-            msg = f"eta={eta} must be in the range [0.0, 1.0]."
-            raise ValueError(msg)
-
-        self.ddim_steps = ddim_steps
-        self.eta = eta
-
-        # Evenly-spaced subset of trained timesteps, highest-first.
-        # e.g. timesteps=1000, ddim_steps=50 -> [999, ..., 0].
-        # Plain attribute (not a buffer) so checkpoints don't depend on the sampler.
-        self._ddim_timesteps = torch.linspace(
-            self.timesteps - 1, 0, ddim_steps, dtype=torch.long
-        )
+    def _normalise(self, latent: TensorNTCHW) -> TensorNTCHW:
+        """Normalise latents if latent normalisation is enabled."""
+        if self.latent_normaliser is None:
+            return latent
+        return self.latent_normaliser.normalise(latent)
 
     def _denormalise(self, latent: TensorNTCHW) -> TensorNTCHW:
         """Return normalised latents to their original units if enabled."""
         if self.latent_normaliser is None:
             return latent
         return self.latent_normaliser.denormalise(latent)
-
-    def _normalise(self, latent: TensorNTCHW) -> TensorNTCHW:
-        """Normalise latents if latent normalisation is enabled."""
-        if self.latent_normaliser is None:
-            return latent
-        return self.latent_normaliser.normalise(latent)
 
     def _rollout_inference(self, x: TensorNTCHW) -> ProcessorOutput:
         """Generate a latent forecast using a reverse diffusion process.
@@ -596,3 +511,88 @@ class DiffusionProcessor(BaseProcessor):
         y = self._run_reverse_diffusion(y, cond)
 
         return y.reshape(b, self.n_forecast_steps, self.c_combined, h, w)
+
+    @override
+    def rollout(
+        self,
+        x: TensorNTCHW,
+        y: TensorNTCHW | None = None,
+    ) -> ProcessorOutput:
+        """Run the diffusion process in latent space.
+
+        Dispatches between two execution paths:
+
+        1. Training path (``y`` provided):
+        - Adds noise to the encoded future inputs at a random diffusion timestep.
+        - Predicts v conditioned on the encoded history.
+        - Returns a v-prediction loss inside ``ProcessorOutput``, computed
+          by ``self.loss_fn`` (the configured loss).
+
+        2. Inference path (``y`` is None):
+        - Runs reverse diffusion from Gaussian noise conditioned on the encoded history.
+        - Autoregressive or parallel depending on ``self.use_autoregressive``.
+
+        Args:
+            x (TensorNTCHW): Encoded history tensor of shape
+                (B, n_history_steps, n_latent_channels_total, H, W).
+            y (TensorNTCHW | None): During training: encoded forecast-step
+                inputs of shape (B, n_forecast_steps, n_latent_channels_total, H, W).
+                Otherwise: None.
+
+        Returns:
+            ProcessorOutput:
+            - prediction: (B, n_forecast_steps, n_latent_channels_total, H, W) at
+                inference. During training, the predicted x_0 with gradients,
+                with only one forecast step in autoregressive mode.
+            - loss: v-prediction loss from ``self.loss_fn`` (training only,
+                otherwise None)
+            - sample_mask: samples for the prediction loss (training only,
+                otherwise None)
+
+        """
+        if y is not None:
+            return self._rollout_training(x, y)
+        return self._rollout_inference(x)
+
+    def set_sampler(self, *, ddim_steps: int | None = None, eta: float = 1.0) -> None:
+        """Choose how the reverse diffusion process is run at inference time.
+
+        This does not change the network weights, so it can be called on a
+        processor loaded from any checkpoint.
+
+        Args:
+            ddim_steps (int | None): Number of timesteps visited when sampling.
+                Must satisfy ``1 <= ddim_steps <= timesteps``. ``None`` means
+                ``timesteps``.
+            eta (float): Sampling stochasticity in ``[0, 1]``.
+
+        Raises:
+            ValueError: If ``ddim_steps`` or ``eta`` is out of range.
+
+        """
+        if ddim_steps is None:
+            ddim_steps = self.timesteps
+        if not 1 <= ddim_steps <= self.timesteps:
+            msg = (
+                f"ddim_steps={ddim_steps} must be in the range "
+                f"[1, timesteps={self.timesteps}]."
+            )
+            raise ValueError(msg)
+        if not 0.0 <= eta <= 1.0:
+            msg = f"eta={eta} must be in the range [0.0, 1.0]."
+            raise ValueError(msg)
+
+        self.ddim_steps = ddim_steps
+        self.eta = eta
+
+        # Evenly-spaced subset of trained timesteps, highest-first.
+        # e.g. timesteps=1000, ddim_steps=50 -> [999, ..., 0].
+        # Plain attribute (not a buffer) so checkpoints don't depend on the sampler.
+        self._ddim_timesteps = torch.linspace(
+            self.timesteps - 1, 0, ddim_steps, dtype=torch.long
+        )
+
+    @property
+    def uses_ddpm_sampler(self) -> bool:
+        """Whether inference uses ancestral DDPM sampling over every timestep."""
+        return self.ddim_steps == self.timesteps and self.eta == 1.0

@@ -22,6 +22,11 @@ class Persistence(BaseModel):
         self.model = nn.Identity()
 
     @override
+    def configure_optimizers(self) -> OptimizerLRScheduler:
+        """Persistence model does not need an optimizer."""
+        return None
+
+    @override
     def forward(self, inputs: dict[str, TensorNTCHW]) -> TensorNTCHW:
         """Forward step of the model.
 
@@ -34,8 +39,3 @@ class Persistence(BaseModel):
             :, -1, self.target_variable_indices, :, :
         ]
         return torch.stack([target_nchw for _ in range(self.n_forecast_steps)], dim=1)
-
-    @override
-    def configure_optimizers(self) -> OptimizerLRScheduler:
-        """Persistence model does not need an optimizer."""
-        return None
