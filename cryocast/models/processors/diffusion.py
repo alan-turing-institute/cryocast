@@ -41,7 +41,6 @@ training it is supervised by the encoded inputs over the forecast steps, which
 live in the same space as the encoded history.
 """
 
-import logging
 from typing import Any, ClassVar
 
 import torch
@@ -63,8 +62,6 @@ from cryocast.types import (
 )
 
 from .base_processor import BaseProcessor
-
-log = logging.getLogger(__name__)
 
 
 class DiffusionProcessor(BaseProcessor):
@@ -162,13 +159,10 @@ class DiffusionProcessor(BaseProcessor):
             raise ValueError(msg)
         self.prediction_loss_cutoff = prediction_loss_cutoff
 
-        # Autoregressive training only optimises one forecast step at a time
         if use_autoregressive and isinstance(self.loss_fn, LeadTimeWeightedLoss):
-            log.warning(
-                "lead_time_exponent=%s has no effect on the autoregressive DDPM "
-                "training loss, which is computed on a single forecast step. "
+            self.loss_fn.warn_single_step(
+                "the autoregressive DDPM training loss",
                 "Validation and test losses are still lead-time weighted.",
-                self.loss_fn.exponent,
             )
 
         # Configure the reverse-diffusion sampler (validates ddim_steps and eta).
@@ -181,7 +175,6 @@ class DiffusionProcessor(BaseProcessor):
         diffused_channels = (
             c_combined if use_autoregressive else c_combined * self.n_forecast_steps
         )
-        self.diffused_channels = diffused_channels
 
         self.model = UNetDiffusion(
             input_channels=cond_channels,

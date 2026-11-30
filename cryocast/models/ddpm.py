@@ -1,5 +1,5 @@
 import logging
-from typing import Any, ClassVar, NoReturn
+from typing import Any, NoReturn
 
 import torch
 import torch.nn.functional as F
@@ -58,9 +58,6 @@ class DDPM(BaseModel):
         - Forecasted outputs per timestep and channel, flattened along the channel dimension
     """
 
-    # Parameters that should be excluded from hyperparameter logging
-    ignored_hparams: ClassVar[frozenset[str]] = BaseModel.ignored_hparams | {"mask_dir"}
-
     def __init__(  # noqa: PLR0913
         self,
         *,
@@ -112,13 +109,10 @@ class DDPM(BaseModel):
         self.use_autoregressive = use_autoregressive
         self.osisaf_key = self.output_space.name
 
-        # Autoregressive training only optimises one forecast step at a time
         if use_autoregressive and isinstance(self.loss_fn, LeadTimeWeightedLoss):
-            log.warning(
-                "lead_time_exponent=%s has no effect on the autoregressive DDPM "
-                "training loss, which is computed on a single forecast step. "
+            self.loss_fn.warn_single_step(
+                "the autoregressive DDPM training loss",
                 "Validation and test losses are still lead-time weighted.",
-                self.loss_fn.exponent,
             )
 
         # Bound sampled output into [0, 1] before masking.

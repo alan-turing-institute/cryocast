@@ -1,57 +1,60 @@
-import copy
-import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import hydra
 from omegaconf import DictConfig
 from typing_extensions import override
 
 from cryocast.losses import LeadTimeWeightedLoss
-from cryocast.models import BaseModel, EncodeProcessDecode
-from cryocast.types import DataSpace, TensorNTCHW
+from cryocast.models import BaseModel
+from cryocast.types import TensorNTCHW
 
 if TYPE_CHECKING:
     from cryocast.models.decoders import BaseDecoder
     from cryocast.models.encoders import BaseEncoder
 
-logger = logging.getLogger(__name__)
-
 
 class EncoderStage(BaseModel):
+    # Parameters that should be excluded from hyperparameter logging
+    ignored_hparams: ClassVar[frozenset[str]] = BaseModel.ignored_hparams | {"encoder"}
+
     def __init__(
         self,
-        data_space_in: DataSpace | DictConfig | dict[str, Any],
-        encoder: DictConfig,
+        *,
+        encoder: "BaseEncoder",
         decoder: DictConfig,
-        latent_space: tuple[int, int],
         **kwargs: Any,
     ) -> None:
-        """Initialise an EncoderStage with a trainable encoder and a disposable decoder."""
-        super().__init__(**kwargs)
-        # The data space is stored in checkpoints as a plain dict
-        if not isinstance(data_space_in, DataSpace):
-            data_space_in = DataSpace.from_dict(data_space_in)
+        """Initialise an EncoderStage that trains an encoder with a disposable decoder.
 
-        # This stage trains on a single time step so lead-time weighting is a no-op
-        if isinstance(self.loss_fn, LeadTimeWeightedLoss):
-            logger.warning(
-                "lead_time_exponent=%s has no effect on %s, which trains on a single "
-                "time step. It is still applied in the processor stage.",
-                self.loss_fn.exponent,
-                type(self).__name__,
-            )
+        The stage trains the encoder that it is given, so give it an encoder of the full
+        model to train that model. The stage reconstructs the input of its encoder, so
+        it replaces the input and output spaces in `kwargs`, and it has no forecast
+        target or mask.
 
-        # Encode from a single raw input space to a latent space.
-        self.encoder: BaseEncoder = hydra.utils.instantiate(
-            encoder,
-            data_space_in=data_space_in,
-            latent_space=latent_space,
-            latitudes_fn=self.latitudes_fn,
-            longitudes_fn=self.longitudes_fn,
+        Args:
+            encoder: The encoder to train. It is unfrozen.
+            decoder: Config for the disposable decoder.
+            **kwargs: Forwarded to `BaseModel`.
+
+        """
+        space = encoder.data_space_in.to_dict()
+        super().__init__(
+            **kwargs
+            | {
+                "input_spaces": [space],
+                "mask_dir": None,
+                "output_space": space,
+                "target_variable_indices": None,
+            }
         )
 
-        # Verify the output channels for the encoder
-        self.encoder.verify_output_channels(self.device)
+        if isinstance(self.loss_fn, LeadTimeWeightedLoss):
+            self.loss_fn.warn_single_step(
+                type(self).__name__, "It is still applied in the processor stage."
+            )
+
+        # Encode from a single raw input space to a latent space
+        self.encoder = encoder.unfreeze()
 
         # Decode from the latent space back to the original input space. This decoder
         # is disposable and reconstructs the input (not the forecast target), so it has
@@ -66,39 +69,6 @@ class EncoderStage(BaseModel):
     def dataset_name(self) -> str:
         """Return the name of the dataset that this model is fitting."""
         return self.encoder.data_space_in.name
-
-    @classmethod
-    def from_template(
-        cls,
-        *,
-        channel_names: list[str],
-        data_space_in: DataSpace,
-        dataset: str,
-        decoder: DictConfig,
-        encoder: DictConfig,
-        template: EncodeProcessDecode,
-    ) -> "EncoderStage":
-        """Create an EncoderStage from an existing EncodeProcessDecode template."""
-        return cls(
-            channel_names=channel_names,
-            data_space_in=data_space_in,
-            decoder=decoder,
-            encoder=encoder,
-            hemisphere=template.hemisphere,
-            input_spaces=[data_space_in.to_dict()],
-            latent_space=template.encoders[0].data_space_out.shape,
-            latitudes_fn=template.latitudes_fn,
-            longitudes_fn=template.longitudes_fn,
-            lr_scheduler=copy.deepcopy(template.lr_scheduler_cfg),
-            n_forecast_steps=template.n_forecast_steps,
-            n_history_steps=template.n_history_steps,
-            name=f"{dataset}_encoder".replace("-", "_"),
-            optimizer=copy.deepcopy(template.optimizer_cfg),
-            output_space=data_space_in.to_dict(),
-            scheduler=copy.deepcopy(template.scheduler_cfg),
-            loss=copy.deepcopy(template.loss_cfg),
-            metrics=copy.deepcopy(list(template.metric_cfgs.values())),
-        )
 
     @override
     def forward(self, inputs: dict[str, TensorNTCHW]) -> TensorNTCHW:

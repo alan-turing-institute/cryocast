@@ -1,107 +1,105 @@
-# Run an evaluation job
+# Evaluate a model
 
-This guide walks through running an evaluation on a trained checkpoint: launching the job, enabling visualisations, saving predictions, and finding the outputs.
+This guide shows how to evaluate a trained checkpoint, save the predictions and find the results.
+For all the options of the command, see the [`evaluate` command reference](../user-guide/commands.md#evaluate).
 
 ## Prerequisites
 
-Make sure CryoCast is [installed](../user-guide/installation.md) and that you have a trained checkpoint — either from a [training run](train.md) or downloaded from shared storage.
+- [Install](../user-guide/installation.md) CryoCast.
+- Get a trained checkpoint.
 
 ## 1. Get a checkpoint
 
-### From a training run
+To use a checkpoint from your own training run, see [Find the checkpoints](train.md#4-find-the-checkpoints).
+After [multistage training](train-multistage.md), use the `finetune.*.ckpt` checkpoint.
 
-Checkpoints are saved to `${BASE_DIR}/training/wandb/run-<date>-<id>/checkpoints/<name>.ckpt` after training. Pick the checkpoint you want to evaluate.
-
-### From shared storage (HPC)
-
-Pre-trained checkpoints are available on Baskerville, DAWN, and Isambard-AI.
+There are also pre-trained checkpoints on the shared storage of the HPC platforms.
 Ask a team member for the path.
 
-### Diffusion timestep-zero compatibility
-
-Diffusion arrays use zero-based indices. The first stored timestep (`t=0`)
-contains scheduled noise; the clean field is the endpoint of the final reverse
-step. Forward corruption and the velocity target now use the same coefficients
-at this first timestep, fixing the previous clean-input special case.
-
-This correction does not change beta schedules, sampler defaults, checkpoint
-parameter shapes, or the reverse-sampling code. Existing weights remain loadable;
-sampling with identical weights and random state is unchanged. Training or
-resuming training now receives the corrected noisy input whenever `t=0` is drawn,
-so training trajectories can change. This is a mathematical consistency fix,
-not evidence of improved forecasting accuracy.
-
-The separate short-linear-chain schedule change is tracked in
-[#591](https://github.com/alan-turing-institute/cryocast/pull/591). A checkpoint
-must still use the schedule with which it was trained; timestep-zero consistency
-does not make a different training schedule compatible.
+!!! note "Diffusion checkpoints and timestep zero"
+    The first diffusion timestep (`t=0`) now uses the same noise coefficients in forward corruption and in the velocity target.
+    Older weights still load. With the same weights and random state, the samples do not change.
+    Training and resumed training can change, because the corrected noisy input applies when `t=0` occurs.
+    This change is a mathematical correction. It is not evidence of better forecasts.
+    Use a checkpoint only with the beta schedule that it was trained with.
+    The change of the short linear-chain schedule is in [#591](https://github.com/alan-turing-institute/cryocast/pull/591).
 
 ## 2. Create a local config
 
-If you do not already have a local config from a training run, create one at `cryocast/config/<your-name>.local.yaml`.
-See [Train a model — Create a local config](train.md#2-create-a-local-config) for details.
+If you do not have a local config, create one.
+For the procedure, see [Train a model](train.md#2-create-a-local-config).
 
-## 3. Run evaluate
+CryoCast uses the model, `variables` and `window` settings that are stored with the checkpoint, except `window.batch_size`.
+All other settings, for example `data` and `evaluate`, come from your config and overrides.
 
-See the [`evaluate` command reference](../user-guide/commands.md#evaluate) for full option details, then run:
+## 3. Run the evaluation
+
+Run this command:
 
 ```bash
 uv run cryocast evaluate --config-name <your-name>.local --checkpoint PATH_TO_CHECKPOINT
 ```
 
-### Enabling visualisations
+### Change the plots
 
-By default, all visualisations are enabled (see `cryocast/config/evaluate/callbacks/plotting.yaml`). To disable forecast plots, set `make_static_plots` and `make_video_plots` to `false` in your local config:
+The `evaluate.callbacks.media_logging` section controls the plots.
+
+| Key | Default | Effect |
+|-----|---------|--------|
+| `make_static_plots` | `true` | Make static images of the forecast. |
+| `make_video_plots` | `true` | Make videos of the forecast. |
+| `make_input_plots` | `false` | Also plot the raw input data, as static images, videos or both. |
+
+For example, to stop the videos, add this to your local config:
 
 ```yaml
 evaluate:
   callbacks:
-    plotting:
-      make_static_plots: false
+    media_logging:
       make_video_plots: false
 ```
 
-Plots of the raw input data are also enabled by default. To disable them, set:
+### Save the predictions as NetCDF
 
-```yaml
-evaluate:
-  callbacks:
-    plotting:
-      make_input_plots: false
-```
-
-### Saving predictions as NetCDF
-
-Pass `--save-predictions` to write the model output from the configured test period to a NetCDF file:
+Add `--save-predictions` to write the predictions for the test period to a NetCDF file:
 
 ```bash
-uv run cryocast evaluate \
-  --config-name <your-name>.local \
-  --checkpoint PATH_TO_CHECKPOINT \
-  --save-predictions
+uv run cryocast evaluate --config-name <your-name>.local --checkpoint PATH_TO_CHECKPOINT --save-predictions
 ```
 
-The file is written incrementally during evaluation, so the full test period does not need to be held in memory. It is saved as `predictions.nc` inside the run's directory (alongside checkpoints and other run artifacts, and under W&B's `files/` in the run's dashboard when using W&B). It contains `forecast_reference_time`, `lead_time`, `valid_time`, latitude/longitude coordinates, and one data variable per prediction target, together with the matching ground truth under an `_observed` suffix. Sea-ice concentration is exported as `ice_conc` (prediction) and `ice_conc_observed` (ground truth) in its original source scale with CF `sea_ice_area_fraction` metadata.
+CryoCast writes the file during the evaluation, so it does not keep all the predictions in memory.
+The file is `files/predictions.nc` in the run directory. W&B also shows it under **Files**.
 
-If the target dataset has generated masks, the static `land_mask` and `active_mask` variables are included on the `(y, x)` grid (1 = ocean/active, 0 = land/inactive) and linked to the data variables via `ancillary_variables`. Masked models output zero over land, so use these masks to distinguish land from open water.
+| Contents | Description |
+|----------|-------------|
+| Coordinates | `forecast_reference_time`, `lead_time`, `valid_time`, latitude and longitude |
+| One variable for each target | The prediction, in the scale of the source data. Sea-ice concentration is `ice_conc`, with CF `sea_ice_area_fraction` metadata. |
+| `<target>_observed` | The ground truth for each target, for example `ice_conc_observed` |
+| `land_mask`, `active_mask` | Static masks on the `(y, x)` grid, if the target dataset has masks. `1` is ocean or active, `0` is land or inactive. |
 
-The file size increases with `n_forecast_steps`. For a 90-day horizon, see [Prediction file size](../user-guide/forecast-rollout.md#prediction-file-size).
+Masked models output zero on land. Use the masks to tell land from open water.
 
-Prediction export uses the existing `data.split.test` date ranges. To export a smaller date range, change the test split in the config rather than running a separate prediction pass.
+The file size increases with `n_forecast_steps`. For a 90-day forecast, refer to [Prediction file size](../user-guide/forecast-rollout.md#prediction-file-size).
 
-NetCDF export currently supports single-process evaluation. If the evaluation config uses multiple devices, set `evaluate.trainer.devices=1` for the export run.
+The export uses the date ranges in `data.split.test`. Do not run a separate prediction pass.
 
-## 4. Check results in W&B
+To export a shorter period, change `data.split.test`.
 
-Once evaluation completes, the run appears in the W&B project `evaluate` under the `turing-seaice` entity at [wandb.ai](https://wandb.ai).
+The export supports only one process.
+If the evaluation uses more than one device, add the override `train.trainer.devices=1`.
+`evaluate.trainer` copies `train.trainer`, so this override applies to the evaluation.
+
+## 4. Check the results in W&B
+
+When the evaluation is complete, the run appears in the W&B project `evaluate` under the `turing-seaice` entity at [wandb.ai](https://wandb.ai).
 
 | Key | Contents |
 |-----|----------|
-| `output_static` | Static images of forecast output at the first and last lead times. |
-| `output_video` | Animated forecast output. |
-| `input_static` | Static images of the raw input data (if `make_input_plots: true`). |
-| `input_video` | Animated raw input data (if `make_input_plots: true`). |
-| `Custom Charts` | Per-forecast-day metrics, allowing skill to be assessed at longer lead times. |
+| `output_static` | Static images of the forecast at the first and last lead times |
+| `output_video` | Videos of the forecast |
+| `input_static` | Static images of the raw input data, if `make_input_plots: true` |
+| `input_video` | Videos of the raw input data, if `make_input_plots: true` |
+| `Custom Charts` | Each metric for each forecast day |
 
 Two plot settings select the lead times of the static images:
 
@@ -111,7 +109,7 @@ Two plot settings select the lead times of the static images:
 | `show_last_lead` | `true` |
 
 Training and evaluation use the same defaults.
-Static input images (`input_static`) use the same lead times.
+The static input images (`input_static`) use the same lead times.
 
 To change a setting, override it on the command line.
 For training runs, use `train` in place of `evaluate`:
@@ -123,19 +121,10 @@ uv run cryocast evaluate ... ++evaluate.callbacks.media_logging.plot_spec.show_f
 If `make_static_plots` is `true`, set at least one of the two settings to `true`.
 If not, the callback stops with a `ValueError`.
 
-### How to interpret forecast days and example videos
+The charts and the videos show different views of the same evaluation:
 
-The per-forecast-day charts and the example videos summarise different dimensions of the same evaluation run.
+- The `Custom Charts` show the mean of each metric over all start dates in the evaluation period, for each forecast day. For example, the value at day 3 is the mean skill 3 days after each start date.
+- The videos show the full forecast for a small number of start dates. These are spaced equally across the evaluation period. Each video has one frame for each forecast step, for example 7 frames when `n_forecast_steps` is 7.
 
-For each valid start date in the configured evaluation period, the model produces predictions for each of the next `n_forecast_steps` timesteps.
-The value of each metric is averaged across all start dates to give a single value.
-In other words, the value at, for example, forecast day 3, tells you the average value of that metric at 3 days into the future across all start dates in the evaluation period.
-
-The example videos use a small subset of representative start dates spread across the evaluation period.
-Each video contains the full forecast sequence for the selected start date.
-For example, when running with `n_forecast_steps=7`, each video will have 7 frames, one for each forecast day.
-
-- `Custom Charts` show performance as a function of forecast day, aggregated across the evaluation period.
-- `output_video` shows a small number of representative forecast sequences from within that period.
-
-This distinction is useful when checking whether skill degrades with lead time without generating a video for every possible forecast start date.
+Use the charts to find how skill decreases with lead time.
+Use the videos to examine some example forecasts.

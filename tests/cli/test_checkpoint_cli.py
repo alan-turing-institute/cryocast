@@ -4,7 +4,8 @@ from pickle import UnpicklingError
 import pytest
 
 from cryocast.exceptions import CheckpointUpgradeError, UntrustedCheckpointError
-from cryocast.model_service.checkpoints import CheckpointFile, LegacyCheckpointFile
+from cryocast.model_service.checkpoints import CheckpointFile
+from cryocast.model_service.legacy_checkpoints import LegacyCheckpointFile
 
 from .conftest import CustomCliRunner
 

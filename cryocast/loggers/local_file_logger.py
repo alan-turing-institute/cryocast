@@ -32,7 +32,7 @@ class LocalFileLogger(Logger):
             save_dir: Directory to write `metrics.jsonl`, `images/`, and `videos/` to.
             name: Logger name, returned by the `name` property.
             _kwargs: Ignored. Absorbs `job_type`/`project` etc. passed by
-                `ModelService.build_trainer`, which are only meaningful for W&B.
+                `ModelFitter.build_trainer`, which are only meaningful for W&B.
 
         """
         super().__init__()

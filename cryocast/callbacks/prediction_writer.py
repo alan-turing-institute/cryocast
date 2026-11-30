@@ -154,7 +154,7 @@ class PredictionWriter(Callback):
         if self.output_path is None:
             msg = (
                 "PredictionWriter is enabled but no output_path was set. "
-                "ModelService.build_trainer should set it from the run directory."
+                "ModelFitter.build_trainer should set it from the run directory."
             )
             raise RuntimeError(msg)
 

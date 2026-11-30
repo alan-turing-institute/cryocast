@@ -2,7 +2,6 @@ import logging
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, fields
-from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -202,13 +201,20 @@ class BaseModel(LightningModule, ABC):
         for key, value in self.hparams.items():
             self.hparams[key] = to_plain_types(value)
 
-    @cached_property
-    def latitudes(self) -> dict[str, list[float]]:
-        return {} if not self.latitudes_fn else self.latitudes_fn()
+    @property
+    def loss_cfg(self) -> DictConfig:
+        """Get the loss configuration."""
+        return self._loss_cfg
 
-    @cached_property
-    def longitudes(self) -> dict[str, list[float]]:
-        return {} if not self.longitudes_fn else self.longitudes_fn()
+    @loss_cfg.setter
+    def loss_cfg(self, cfg: DictConfig) -> None:
+        """Set the loss configuration and instantiate the loss function.
+
+        If a `lead_time_exponent` key is present, then the loss function will be wrapped
+        in a LeadTimeWeightedLoss with that exponent.
+        """
+        self._loss_cfg = cfg
+        self.loss_fn: torch.nn.Module = build_loss(cfg)
 
     @property
     def needs_future_inputs(self) -> bool:
@@ -218,46 +224,21 @@ class BaseModel(LightningModule, ABC):
         """
         return False
 
-    def build_metrics(self, land_mask: torch.Tensor | None) -> MetricCollection:
-        """Build a metric collection from the configured metrics.
+    @abstractmethod
+    @override
+    def forward(self, inputs: dict[str, TensorNTCHW]) -> TensorNTCHW:
+        """Forward step of the model.
 
-        Each configured metric is a mapping with a ``name`` (its key in logs), a Hydra
-        ``_target_`` and any other constructor arguments, e.g.
-        ``{"name": "my_metric", "_target_": "my_package.MyMetric", "k": 3}``. Targets
-        that subclass `LandMaskMixin` are also given the land mask.
-
-        This should include only metrics that are compatible with the output space. We
-        therefore filter out single-channel metrics from the metric collection if the
-        model will predict multiple channels.
+        - start with multiple `NTCHW` inputs, one for each input dataset
+        - return a single `NTCHW` output representing the predicted output
 
         Args:
-            land_mask: Optional boolean tensor of shape (H, W), True for ocean cells and
-                       False for land. This is passed to every `LandMaskMixin`
-                       metric, and is used to exclude land cells from the metric.
+            inputs: Dictionary of dataset name to TensorNTCHW with shape (batch, n_history_steps, C_input_k, H_input_k, W_input_k)
 
         Returns:
-            A MetricCollection containing the requested metrics.
+            Predicted TensorNTCHW with shape (batch, n_forecast_steps, C_output, H_output, W_output)
 
         """
-        requested: dict[str, Metric] = {}
-        for name, metric_cfg in self.metric_cfgs.items():
-            # Build fresh arguments, so the stored config is never modified
-            kwargs = {key: value for key, value in metric_cfg.items() if key != "name"}
-            target = hydra.utils.get_object(kwargs["_target_"])
-            # Only metrics that use a land mask are given one
-            if isinstance(target, type) and issubclass(target, LandMaskMixin):
-                kwargs["land_mask"] = land_mask
-            requested[name] = hydra.utils.instantiate(kwargs)
-        # Disable compute groups to avoid erroneous automated groupings
-        return MetricCollection(
-            {
-                name: metric
-                for name, metric in requested.items()
-                if self.output_space.channels == 1
-                or not isinstance(metric, SingleChannelMetricMixin)
-            },
-            compute_groups=False,
-        )
 
     @override
     def configure_optimizers(self) -> OptimizerLRScheduler:
@@ -293,22 +274,6 @@ class BaseModel(LightningModule, ABC):
             optimizer=optimizer,
             lr_scheduler=lr_scheduler,
         )
-
-    @abstractmethod
-    @override
-    def forward(self, inputs: dict[str, TensorNTCHW]) -> TensorNTCHW:
-        """Forward step of the model.
-
-        - start with multiple `NTCHW` inputs, one for each input dataset
-        - return a single `NTCHW` output representing the predicted output
-
-        Args:
-            inputs: Dictionary of dataset name to TensorNTCHW with shape (batch, n_history_steps, C_input_k, H_input_k, W_input_k)
-
-        Returns:
-            Predicted TensorNTCHW with shape (batch, n_forecast_steps, C_output, H_output, W_output)
-
-        """
 
     @override
     def load_state_dict(
@@ -348,37 +313,6 @@ class BaseModel(LightningModule, ABC):
         """Save the training metadata as plain types, so it loads with weights_only."""
         if self.training_metadata is not None:
             checkpoint["training_metadata"] = asdict(self.training_metadata)
-
-    def log_per_epoch(self, name: str, value: torch.Tensor, **kwargs: Any) -> None:
-        """Log a value once per epoch, averaged over steps and processes."""
-        self.log(name, value, on_step=False, on_epoch=True, sync_dist=True, **kwargs)
-
-    def loss(self, prediction: TensorNTCHW, target: TensorNTCHW) -> torch.Tensor:
-        """Calculate the loss given a prediction and target."""
-        return self.loss_fn(prediction, target)
-
-    @property
-    def loss_cfg(self) -> DictConfig:
-        """Get the loss configuration."""
-        return self._loss_cfg
-
-    @loss_cfg.setter
-    def loss_cfg(self, cfg: DictConfig) -> None:
-        """Set the loss configuration and instantiate the loss function.
-
-        If a `lead_time_exponent` key is present, then the loss function will be wrapped
-        in a LeadTimeWeightedLoss with that exponent.
-        """
-        self._loss_cfg = cfg
-        self.loss_fn: torch.nn.Module = build_loss(cfg)
-
-    def process_batch(self, batch: dict[str, TensorNTCHW]) -> dict[str, TensorNTCHW]:
-        """Process a batch before the forward pass and loss computation.
-
-        Subclasses can override this to extract or transform inputs before the standard
-        training/validation steps. The returned dict must include a ``"target"`` key.
-        """
-        return batch
 
     @override
     def test_step(
@@ -481,3 +415,66 @@ class BaseModel(LightningModule, ABC):
         self.validation_metrics.update(prediction, target)
 
         return ModelStepOutput(prediction, target, loss)
+
+    def build_metrics(self, land_mask: torch.Tensor | None) -> MetricCollection:
+        """Build a metric collection from the configured metrics.
+
+        Each configured metric is a mapping with a ``name`` (its key in logs), a Hydra
+        ``_target_`` and any other constructor arguments, e.g.
+        ``{"name": "my_metric", "_target_": "my_package.MyMetric", "k": 3}``. Targets
+        that subclass `LandMaskMixin` are also given the land mask.
+
+        This should include only metrics that are compatible with the output space. We
+        therefore filter out single-channel metrics from the metric collection if the
+        model will predict multiple channels.
+
+        Args:
+            land_mask: Optional boolean tensor of shape (H, W), True for ocean cells and
+                       False for land. This is passed to every `LandMaskMixin`
+                       metric, and is used to exclude land cells from the metric.
+
+        Returns:
+            A MetricCollection containing the requested metrics.
+
+        """
+        requested: dict[str, Metric] = {}
+        for name, metric_cfg in self.metric_cfgs.items():
+            # Build fresh arguments, so the stored config is never modified
+            kwargs = {key: value for key, value in metric_cfg.items() if key != "name"}
+            target = hydra.utils.get_object(kwargs["_target_"])
+            # Only metrics that use a land mask are given one
+            if isinstance(target, type) and issubclass(target, LandMaskMixin):
+                kwargs["land_mask"] = land_mask
+            requested[name] = hydra.utils.instantiate(kwargs)
+        # Disable compute groups to avoid erroneous automated groupings
+        return MetricCollection(
+            {
+                name: metric
+                for name, metric in requested.items()
+                if self.output_space.channels == 1
+                or not isinstance(metric, SingleChannelMetricMixin)
+            },
+            compute_groups=False,
+        )
+
+    def log_per_epoch(self, name: str, value: torch.Tensor, **kwargs: Any) -> None:
+        """Log a value once per epoch, averaged over steps and processes."""
+        self.log(name, value, on_step=False, on_epoch=True, sync_dist=True, **kwargs)
+
+    def loss(self, prediction: TensorNTCHW, target: TensorNTCHW) -> torch.Tensor:
+        """Calculate the loss given a prediction and target."""
+        return self.loss_fn(prediction, target)
+
+    def process_batch(self, batch: dict[str, TensorNTCHW]) -> dict[str, TensorNTCHW]:
+        """Process a batch before the forward pass and loss computation.
+
+        Subclasses can override this to extract or transform inputs before the standard
+        training/validation steps. The returned dict must include a ``"target"`` key.
+        """
+        return batch
+
+    def verify_single_stage_trainable(self) -> None:
+        """Raise an error if single-stage training cannot train this model.
+
+        Every model can train in a single stage, unless a subclass says otherwise.
+        """

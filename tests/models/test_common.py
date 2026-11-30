@@ -24,7 +24,7 @@ from cryocast.models.common.gated_attention import GatedAttention, GatedAttentio
 from cryocast.types import RangeRestriction
 
 
-class TestChannelAdapt:
+class TestChannelAdaptor:
     def test_identity_when_equal(self) -> None:
         x = torch.randn(2, 5, 3, 3)
         assert torch.equal(ChannelAdaptor(5, 5)(x), x)
@@ -121,20 +121,38 @@ class TestFreezable:
     def test_not_frozen_by_default(self) -> None:
         block = _FreezableBlock()
         assert not block.frozen
-        assert block.training
         assert all(p.requires_grad for p in block.parameters())
-
-    def test_freeze(self) -> None:
-        block = _FreezableBlock()
-        assert block.freeze() is block
-        assert block.frozen
-        assert not any(p.requires_grad for p in block.parameters())
+        block.eval()
         assert not any(m.training for m in block.modules())
+        block.train()
+        assert all(m.training for m in block.modules())
 
-    def test_frozen_module_stays_in_eval_mode(self) -> None:
-        block = _FreezableBlock().freeze()
-        assert block.train() is block
-        assert not any(m.training for m in block.modules())
+    def test_freeze_reaches_children(self) -> None:
+        parent = _FreezableBlock()
+        child = _FreezableBlock()
+        parent.add_module("child", child)
+
+        assert parent.freeze() is parent
+        parent.train()
+
+        assert parent.frozen
+        assert child.frozen
+        assert not any(p.requires_grad for p in parent.parameters())
+        assert not any(m.training for m in parent.modules())
+
+    def test_unfreeze_reaches_children(self) -> None:
+        parent = _FreezableBlock()
+        child = _FreezableBlock()
+        parent.add_module("child", child)
+        parent.freeze()
+
+        assert parent.unfreeze() is parent
+        parent.train()
+
+        assert not parent.frozen
+        assert not child.frozen
+        assert all(p.requires_grad for p in parent.parameters())
+        assert all(m.training for m in parent.modules())
 
     def test_frozen_child_stays_in_eval_mode_when_parent_trains(self) -> None:
         parent = torch.nn.ModuleDict(
@@ -145,13 +163,6 @@ class TestFreezable:
         assert parent.training
         assert not any(m.training for m in parent["frozen"].modules())
         assert all(m.training for m in parent["trainable"].modules())
-
-    def test_unfrozen_module_switches_mode(self) -> None:
-        block = _FreezableBlock()
-        block.eval()
-        assert not any(m.training for m in block.modules())
-        block.train()
-        assert all(m.training for m in block.modules())
 
     def test_frozen_survives_deepcopy(self) -> None:
         block = copy.deepcopy(_FreezableBlock().freeze())
@@ -352,9 +363,12 @@ class TestResBlock:
         assert x.grad is not None
         assert torch.isfinite(x.grad).all()
         assert not torch.equal(x.grad, torch.zeros_like(x.grad))
-        for name, param in block.named_parameters():
-            assert param.grad is not None, f"{name} did not receive a gradient"
-            assert torch.isfinite(param.grad).all(), f"{name} has a non-finite gradient"
+        bad_gradients = [
+            name
+            for name, param in block.named_parameters()
+            if param.grad is None or not torch.isfinite(param.grad).all()
+        ]
+        assert not bad_gradients
 
 
 class TestResidualResample:

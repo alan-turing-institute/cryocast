@@ -1,6 +1,6 @@
 import logging
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, Self
 
 import hydra
 import torch
@@ -13,7 +13,7 @@ from cryocast.models.common import (
     verify_no_batchnorm,
 )
 from cryocast.models.decoders import BaseDecoder
-from cryocast.models.encoders import BaseEncoder
+from cryocast.models.encoders import EncoderCollection
 from cryocast.models.finalisers import Finaliser
 from cryocast.models.objectives import (
     LatentObjective,
@@ -22,7 +22,6 @@ from cryocast.models.objectives import (
 )
 from cryocast.models.processors import BaseProcessor
 from cryocast.types import (
-    DataSpace,
     ModelStepOutput,
     RolloutSpace,
     RolloutStrategy,
@@ -35,6 +34,7 @@ from .base_model import BaseModel
 
 if TYPE_CHECKING:
     from torch.nn.modules.module import _IncompatibleKeys
+
 
 log = logging.getLogger(__name__)
 
@@ -50,14 +50,13 @@ class EncodeProcessDecode(BaseModel):
         "decoder",
         "encoders",
         "finaliser",
-        "mask_dir",
         "processor",
     }
 
     def __init__(  # noqa: PLR0913
         self,
         *,
-        encoders: DictConfig | list[BaseEncoder],
+        encoders: DictConfig | EncoderCollection,
         processor: DictConfig | BaseProcessor,
         decoder: DictConfig | BaseDecoder,
         finaliser: Mapping[str, Any] | Finaliser | None = None,
@@ -76,7 +75,8 @@ class EncodeProcessDecode(BaseModel):
         objective. See `build_training_objective`.
 
         Args:
-            encoders: DictConfig or list of BaseEncoder, one per input dataset.
+            encoders: DictConfig or EncoderCollection, with one encoder per input
+                dataset.
             processor: DictConfig or BaseProcessor, the latent-space processor.
             decoder: DictConfig or BaseDecoder, the decoder from latent to raw output
                 space.
@@ -117,60 +117,26 @@ class EncodeProcessDecode(BaseModel):
             **kwargs,
         )
 
-        # Add one encoder per dataset
-        try:
-            self.encoders: list[BaseEncoder] = (
-                [
-                    hydra.utils.instantiate(
-                        encoders[input_space.name],
-                        data_space_in=input_space,
-                        latent_space=encoders["latent_space"],
-                        latitudes_fn=self.latitudes_fn,
-                        longitudes_fn=self.longitudes_fn,
-                    )
-                    for input_space in self.input_spaces
-                ]
-                if isinstance(encoders, Mapping)
-                else [
-                    encoder
-                    for input_space in self.input_spaces
-                    for encoder in encoders
-                    if encoder.name == input_space.name
-                ]
+        # Add one encoder per dataset, in the order of the input spaces
+        self.encoders: EncoderCollection = (
+            encoders
+            if isinstance(encoders, EncoderCollection)
+            else EncoderCollection.from_config(
+                encoders,
+                self.input_spaces,
+                latitudes_fn=self.latitudes_fn,
+                longitudes_fn=self.longitudes_fn,
             )
-        except KeyError as exc:
+        )
+        if self.encoders.names != [space.name for space in self.input_spaces]:
             msg = (
-                f"Error instantiating encoders: {exc}. Please ensure that encoders are "
-                f"specified for all input spaces: {self.input_spaces}"
-            )
-            raise ValueError(msg) from exc
-
-        # Because the encoders are stored as `list[Module]`` to ensure consistent
-        # ordering, `self.encoders` will not be automatically registered as Lightning
-        # submodules. We therefore do so explicitly here.
-        for input_space, module in zip(self.input_spaces, self.encoders, strict=True):
-            module_name = f"encoder_{input_space.name}".lower().replace("-", "_")
-            self.add_module(module_name, module)
-
-        # Confirm that all encoders have the same output shape
-        latent_shapes = {encoder.data_space_out.shape for encoder in self.encoders}
-        if len(latent_shapes) != 1:
-            msg = (
-                f"Expected all encoders to have the same output shape, but found "
-                f"{len(latent_shapes)} different shapes: {latent_shapes}"
+                f"Expected one encoder for each input space {self.input_spaces}, but "
+                f"found encoders for {self.encoders.names}."
             )
             raise ValueError(msg)
-
-        # Verify the output channels for each encoder
-        for encoder in self.encoders:
-            encoder.verify_output_channels(self.device)
+        combined_latent_space = self.encoders.latent_space
 
         # Add a processor
-        combined_latent_space = DataSpace(
-            name="combined_latent_space",
-            channels=sum(encoder.data_space_out.channels for encoder in self.encoders),
-            shape=latent_shapes.pop(),
-        )
         self.processor: BaseProcessor = (
             processor
             if isinstance(processor, BaseProcessor)
@@ -184,7 +150,9 @@ class EncodeProcessDecode(BaseModel):
             )
         )
 
-        # Add a decoder
+        # Add a decoder. Keep its config, so that multistage training can make a
+        # disposable decoder for each encoder stage.
+        self.decoder_cfg = None if isinstance(decoder, BaseDecoder) else decoder
         self.decoder: BaseDecoder = (
             decoder
             if isinstance(decoder, BaseDecoder)
@@ -300,6 +268,22 @@ class EncodeProcessDecode(BaseModel):
                 else "",
             )
 
+    @property
+    @override
+    def needs_future_inputs(self) -> bool:
+        return self.objective.needs_future_inputs
+
+    @override
+    def forward(self, inputs: dict[str, TensorNTCHW]) -> TensorNTCHW:
+        """Forward step of the model (used for inference).
+
+        Delegates to either the latent-space or physical-space path depending on the
+        `rollout_strategy` setting.
+        """
+        if self.rollout_strategy.is_physical:
+            return self._forward_rollout_physical(inputs)
+        return self._forward_rollout_latent(inputs)
+
     @override
     def load_state_dict(
         self, state_dict: Mapping[str, Any], *args: Any, **kwargs: Any
@@ -319,10 +303,108 @@ class EncodeProcessDecode(BaseModel):
             state_dict = {k: v for k, v in state_dict.items() if k not in stale}
         return super().load_state_dict(state_dict, *args, **kwargs)
 
-    @property
     @override
-    def needs_future_inputs(self) -> bool:
-        return self.objective.needs_future_inputs
+    def on_fit_start(self) -> None:
+        """Measure the latent statistics, if needed, before the first optimiser step.
+
+        The processor then trains with fixed statistics from the start, and EMA
+        weight averaging only ever sees these fixed values.
+        """
+        super().on_fit_start()
+        normaliser = getattr(self.processor, "latent_normaliser", None)
+        datamodule = getattr(self.trainer, "datamodule", None)
+        if normaliser is None or normaliser.is_fitted:
+            return
+        if not isinstance(self.objective, LatentObjective):
+            msg = (
+                "Measuring the latent statistics needs a LatentObjective, but the "
+                f"objective is {type(self.objective).__name__}."
+            )
+            raise TypeError(msg)
+        if datamodule is None:
+            msg = "Measuring the latent statistics needs a datamodule."
+            raise RuntimeError(msg)
+        log.info("Measuring latent statistics over %d batches.", normaliser.n_batches)
+        # Use the same modes as training, e.g. frozen encoders stay in eval mode
+        was_training = self.training
+        self.train()
+        dataloader = datamodule.train_dataloader()
+        with torch.no_grad(), self.trainer.precision_plugin.forward_context():
+            # Start the dataloader again if it has fewer than n_batches batches
+            while not normaliser.is_fitted and len(dataloader) > 0:
+                for batch in dataloader:
+                    processed = self.process_batch(
+                        self._apply_batch_transfer_handler(batch)
+                    )
+                    normaliser.update(
+                        self.encoders(processed),
+                        self.objective._encode_future_inputs(self, processed),
+                    )
+                    if normaliser.is_fitted:
+                        break
+        self.train(was_training)
+
+    @override
+    def training_step(
+        self,
+        batch: dict[str, TensorNTCHW],
+        _batch_idx: int,
+    ) -> ModelStepOutput:
+        """Run the training step.
+
+        The training objective calculates the prediction and the loss. See
+        `cryocast.models.objectives`.
+
+        Args:
+            batch: Dictionary with one NTCHW entry per input dataset (n_history_steps)
+                   and a "target" entry (n_forecast_steps). Latent-loss processors also
+                   need one "future_<input>" entry per input dataset (n_forecast_steps).
+
+        Returns:
+            A ModelStepOutput containing the prediction, target and loss.
+
+        """
+        batch = self.process_batch(batch)
+        target = batch["target"].clone().detach()
+        prediction, loss = self.objective.training_step(self, batch, target)
+
+        # Log metrics; computation will be done at epoch end
+        self.log_per_epoch("train_loss", loss, prog_bar=True)
+        self.train_metrics.update(prediction, target)
+
+        return ModelStepOutput(prediction, target, loss)
+
+    @override
+    def unfreeze(self) -> Self:
+        """Unfreeze all modules, apart from those that the training objective cannot train.
+
+        Multistage training freezes the modules that a stage does not train. Call this
+        before the model trains end to end.
+        """
+        for module in (self.encoders, self.decoder, self.finaliser):
+            module.unfreeze()
+        # Set every parameter to trainable and switch the model to training mode
+        super().unfreeze()
+        self.objective.freeze_untrainable(self)
+        return self
+
+    @override
+    def verify_single_stage_trainable(self) -> None:
+        """Raise an error if the decoder is frozen.
+
+        Raises:
+            ValueError: If the training objective cannot train the decoder.
+
+        """
+        if self.decoder.frozen:
+            msg = (
+                "The decoder is frozen, so single-stage training cannot train it. "
+                "This happens if the processor computes its loss in latent space and "
+                "loss_weights.reconstruction and loss_weights.prediction are both 0. "
+                "Either set one of these weights to a value greater than 0, or train "
+                "with `--multistage`."
+            )
+            raise ValueError(msg)
 
     def _anchor_nchw(self, window: TensorNTCHW) -> TensorNCHW | None:
         """Extract the target variables from the most recent frame.
@@ -398,22 +480,6 @@ class EncodeProcessDecode(BaseModel):
             raise ValueError(msg)
         return climatology
 
-    def _encode_inputs(self, inputs: dict[str, TensorNTCHW]) -> TensorNTCHW:
-        """Encode all inputs into latent space, concatenating on the channel dimension.
-
-        Args:
-            inputs: Dictionary with one TensorNTCHW entry per input dataset with shape
-                (batch, n_history_steps, n_input_channels_k, H_input_k, W_input_k)
-
-        Returns:
-            TensorNTCHW with shape (batch_size, n_history_steps, n_latent_channels_total, latent_height, latent_width)
-
-        """
-        latent_inputs: list[TensorNTCHW] = [
-            encoder.rollout(inputs[encoder.name]) for encoder in self.encoders
-        ]
-        return torch.cat(latent_inputs, dim=2)
-
     def _forward_rollout_latent(self, inputs: dict[str, TensorNTCHW]) -> TensorNTCHW:
         """Rollout to the desired number of forecast steps in latent space.
 
@@ -435,7 +501,7 @@ class EncodeProcessDecode(BaseModel):
 
         """
         # Encode inputs into latent space: tensor with (batch_size, n_history_steps, n_latent_channels_total, latent_height, latent_width)
-        latent_input_combined: TensorNTCHW = self._encode_inputs(inputs)
+        latent_input_combined: TensorNTCHW = self.encoders(inputs)
 
         # Process in latent space: tensor with (batch_size, n_forecast_steps, n_latent_channels_total, latent_height, latent_width)
         latent_output: TensorNTCHW = self.processor.rollout(
@@ -508,6 +574,7 @@ class EncodeProcessDecode(BaseModel):
             step_windows = {**windows, target_name: target_window}
             step_equilibrium = None if equilibrium is None else equilibrium[:, step]
 
+            # # Decode to physical space
             # Predict one forecast step, optionally recomputing it in the backward pass
             # -> (B, C_out, H_out, W_out)
             output: TensorNCHW = checkpoint_activations(
@@ -550,7 +617,7 @@ class EncodeProcessDecode(BaseModel):
         """
         # Encode inputs to latent space
         # -> (B, n_history, C_latent_total, H_latent, W_latent)
-        latent: TensorNTCHW = self._encode_inputs(windows)
+        latent: TensorNTCHW = self.encoders(windows)
 
         # Process in latent space
         # -> (B, C_latent_total, H_latent, W_latent)
@@ -571,85 +638,3 @@ class EncodeProcessDecode(BaseModel):
             anchor=self._anchor_nchw(windows[self.output_space.name]),
             equilibrium=equilibrium,
         )
-
-    @override
-    def forward(self, inputs: dict[str, TensorNTCHW]) -> TensorNTCHW:
-        """Forward step of the model (used for inference).
-
-        Delegates to either the latent-space or physical-space path depending on the
-        `rollout_strategy` setting.
-        """
-        if self.rollout_strategy.is_physical:
-            return self._forward_rollout_physical(inputs)
-        return self._forward_rollout_latent(inputs)
-
-    @override
-    def on_fit_start(self) -> None:
-        """Measure the latent statistics, if needed, before the first optimiser step.
-
-        The processor then trains with fixed statistics from the start, and EMA
-        weight averaging only ever sees these fixed values.
-        """
-        super().on_fit_start()
-        normaliser = getattr(self.processor, "latent_normaliser", None)
-        datamodule = getattr(self.trainer, "datamodule", None)
-        if normaliser is None or normaliser.is_fitted:
-            return
-        if not isinstance(self.objective, LatentObjective):
-            msg = (
-                "Measuring the latent statistics needs a LatentObjective, but the "
-                f"objective is {type(self.objective).__name__}."
-            )
-            raise TypeError(msg)
-        if datamodule is None:
-            msg = "Measuring the latent statistics needs a datamodule."
-            raise RuntimeError(msg)
-        log.info("Measuring latent statistics over %d batches.", normaliser.n_batches)
-        # Use the same modes as training, e.g. frozen encoders stay in eval mode
-        was_training = self.training
-        self.train()
-        dataloader = datamodule.train_dataloader()
-        with torch.no_grad(), self.trainer.precision_plugin.forward_context():
-            # Start the dataloader again if it has fewer than n_batches batches
-            while not normaliser.is_fitted and len(dataloader) > 0:
-                for batch in dataloader:
-                    processed = self.process_batch(
-                        self._apply_batch_transfer_handler(batch)
-                    )
-                    normaliser.update(
-                        self._encode_inputs(processed),
-                        self.objective._encode_future_inputs(self, processed),
-                    )
-                    if normaliser.is_fitted:
-                        break
-        self.train(was_training)
-
-    @override
-    def training_step(
-        self,
-        batch: dict[str, TensorNTCHW],
-        _batch_idx: int,
-    ) -> ModelStepOutput:
-        """Run the training step.
-
-        The training objective calculates the prediction and the loss. See
-        `cryocast.models.objectives`.
-
-        Args:
-            batch: Dictionary with one NTCHW entry per input dataset (n_history_steps)
-                   and a "target" entry (n_forecast_steps). Latent-loss processors also
-                   need one "future_<input>" entry per input dataset (n_forecast_steps).
-
-        Returns:
-            A ModelStepOutput containing the prediction, target and loss.
-
-        """
-        batch = self.process_batch(batch)
-        target = batch["target"].clone().detach()
-        prediction, loss = self.objective.training_step(self, batch, target)
-
-        # Log metrics; computation will be done at epoch end
-        self.log_per_epoch("train_loss", loss, prog_bar=True)
-        self.train_metrics.update(prediction, target)
-
-        return ModelStepOutput(prediction, target, loss)

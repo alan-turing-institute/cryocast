@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, ClassVar, cast
 
 import numpy as np
 import pytest
@@ -12,14 +12,16 @@ from cryocast.types import DataSpace, SkipAnchorType
 
 
 class _FinaliserBase:
-    """Shared fixtures for Finaliser tests.
+    """Shared helpers for Finaliser tests.
 
     The tests give the finaliser a known raw decoder output, so that the expected forecast
     state can be calculated by hand.
     """
 
-    _OUTPUT_SPACE = DataSpace(name="output", channels=1, shape=(8, 8))
-    _N_FORECAST_STEPS = 4
+    _OUTPUT_SPACE: ClassVar[DataSpace] = DataSpace(
+        name="output", channels=1, shape=(8, 8)
+    )
+    _N_FORECAST_STEPS: ClassVar[int] = 4
 
     @classmethod
     def _finaliser(
@@ -61,14 +63,6 @@ class _FinaliserBase:
         """The step number k = 1...N, shaped to broadcast over [B, T, C, H, W]."""
         return torch.arange(1, cls._N_FORECAST_STEPS + 1).view(1, -1, 1, 1, 1)
 
-    @classmethod
-    def _top_half_mask(cls, tmp_path: Path) -> Path:
-        """Save an active mask that masks the top half (0) and keeps the bottom (1)."""
-        mask = np.ones(cls._OUTPUT_SPACE.shape, dtype=np.uint8)
-        mask[: cls._OUTPUT_SPACE.shape[0] // 2, :] = 0
-        np.save(tmp_path / "active_mask.npy", mask)
-        return tmp_path
-
     @staticmethod
     def _zero(conv_module: nn.Module) -> None:
         conv = cast("nn.Conv2d", conv_module)
@@ -79,7 +73,9 @@ class _FinaliserBase:
 
 
 class TestFinaliserBounded(_FinaliserBase):
-    @pytest.mark.parametrize("restrict_range", ["sigmoid", "tanh", "clamp"])
+    @pytest.mark.parametrize(
+        "restrict_range", ["sigmoid", "tanh", "clamp"], ids=["sigmoid", "tanh", "clamp"]
+    )
     @pytest.mark.parametrize("value", [1e10, -1e10], ids=["large", "small"])
     def test_bounds_values_between_0_and_1(
         self, restrict_range: str, value: float
@@ -192,7 +188,9 @@ class TestFinaliserSkipConnection(_FinaliserBase):
 
         assert torch.allclose(out, torch.ones_like(out))
 
-    @pytest.mark.parametrize("anchor_type", list(SkipAnchorType))
+    @pytest.mark.parametrize(
+        "anchor_type", list(SkipAnchorType), ids=lambda a: str(a.value)
+    )
     def test_skip_connection_without_anchor_raises(
         self, anchor_type: SkipAnchorType
     ) -> None:
@@ -267,7 +265,11 @@ class TestFinaliserSkipAnchor(_FinaliserBase):
         expected = persistence * 0.5 ** self._steps()
         assert torch.allclose(out, expected, atol=1e-4)
 
-    @pytest.mark.parametrize("method", ["additive", "gated", "convolutional"])
+    @pytest.mark.parametrize(
+        "method",
+        ["additive", "gated", "convolutional"],
+        ids=["additive", "gated", "convolutional"],
+    )
     def test_previous_matches_a_manual_loop(self, method: str) -> None:
         finaliser = self._finaliser(method=method)
         raw = torch.randn(1, self._N_FORECAST_STEPS, *self._OUTPUT_SPACE.chw)
@@ -292,10 +294,13 @@ class TestFinaliserSkipAnchor(_FinaliserBase):
         assert torch.equal(initial, previous)
 
     def test_previous_keeps_masked_cells_at_zero(self, tmp_path: Path) -> None:
+        mask = np.ones(self._OUTPUT_SPACE.shape, dtype=np.uint8)
+        mask[:4, :] = 0
+        np.save(tmp_path / "active_mask.npy", mask)
         finaliser = self._finaliser(
             method="additive",
             restrict_range="none",
-            mask_dir=self._top_half_mask(tmp_path),
+            mask_dir=tmp_path,
             mask_type="active",
         )
         persistence = self._persistence()
@@ -335,7 +340,7 @@ class TestFinaliserRelaxation(_FinaliserBase):
     test_physical_rollout.py (TestClimatologyRelaxation).
     """
 
-    _RELAXATION = ExponentialRelaxation(tau=2.0)
+    _RELAXATION: ClassVar[ExponentialRelaxation] = ExponentialRelaxation(tau=2.0)
 
     def test_initial_relaxes_every_step_from_the_same_anchor(self) -> None:
         finaliser = self._finaliser(method="additive", restrict_range="none")

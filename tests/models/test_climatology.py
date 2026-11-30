@@ -70,9 +70,8 @@ class TestClimatology:
                 test_output_shape[1],
             ),
         }
-        result: torch.Tensor = model(batch)
-        assert result.shape == batch["target"].shape
-        assert torch.equal(result, batch["climatology"])
+
+        assert torch.equal(model(batch), batch["climatology"])
 
     def test_optimizer(
         self, cfg_loss: DictConfig, cfg_metrics: list[dict[str, Any]]

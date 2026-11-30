@@ -7,14 +7,14 @@ from cryocast.types import DataSpace
 
 
 class TestPiecewiseEncodeDecode:
-    @pytest.mark.parametrize("test_batch_size", [1, 2, 3])
+    @pytest.mark.parametrize("test_batch_size", [1, 2, 3], ids=lambda n: f"batch={n}")
     @pytest.mark.parametrize(
         "test_input_chw", [(1, 60, 60), (4, 20, 60)], ids=lambda chw: f"chw={chw}"
     )
     @pytest.mark.parametrize(
         "test_patch_size", [(2, 2), (4, 2), (5, 3)], ids=lambda patch: f"patch={patch}"
     )
-    @pytest.mark.parametrize("test_timesteps", [1, 2, 3])
+    @pytest.mark.parametrize("test_timesteps", [1, 2, 3], ids=lambda n: f"steps={n}")
     def test_forward(
         self,
         test_batch_size: int,
@@ -30,27 +30,9 @@ class TestPiecewiseEncodeDecode:
         assert test_input_chw[2] % test_patch_size[1] == 0
         # - no convolutional blocks, to avoid changing the values
         n_conv_blocks = 0
-        input_ntchw = (
-            torch.tensor(
-                range(
-                    1,
-                    test_batch_size
-                    * n_history_steps
-                    * test_input_chw[0]
-                    * test_input_chw[1]
-                    * test_input_chw[2]
-                    + 1,
-                )
-            )
-            .reshape(
-                test_batch_size,
-                n_history_steps,
-                test_input_chw[0],
-                test_input_chw[1],
-                test_input_chw[2],
-            )
-            .to(dtype=torch.float)
-        )
+        shape = (test_batch_size, n_history_steps, *test_input_chw)
+        input_ntchw = torch.arange(1, torch.Size(shape).numel() + 1).reshape(shape)
+        input_ntchw = input_ntchw.to(dtype=torch.float)
         input_space = DataSpace(
             name="input", channels=input_ntchw.shape[2], shape=input_ntchw.shape[3:]
         )

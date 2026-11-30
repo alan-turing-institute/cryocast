@@ -12,12 +12,13 @@ import pytest
 import torch
 from omegaconf import DictConfig, OmegaConf
 
-from cryocast.exceptions import CheckpointUpgradeError, UntrustedCheckpointError
-from cryocast.model_service.checkpoints import (
-    CheckpointFile,
-    LegacyCheckpointFile,
+from cryocast.exceptions import (
+    CheckpointUpgradeError,
     OutdatedCheckpointError,
+    UntrustedCheckpointError,
 )
+from cryocast.model_service.checkpoints import CheckpointFile
+from cryocast.model_service.legacy_checkpoints import LegacyCheckpointFile
 
 
 def _save_run_config(run_dir: Path, config: DictConfig) -> CheckpointFile:
@@ -102,6 +103,28 @@ class TestFindLast:
             CheckpointFile.find_last(checkpoint_dir)
 
 
+class TestFindStage:
+    def test_finds_checkpoint_at_stage_path(self, tmp_path: Path) -> None:
+        """Find a checkpoint saved at `stage_path`, ignoring other stages and files."""
+        path = CheckpointFile.stage_path(tmp_path, "encoder-sic", "epoch=1-step=2.ckpt")
+        for other in (
+            path,
+            tmp_path / "decoder.epoch=3-step=4.ckpt",
+            tmp_path / "last.ckpt",
+        ):
+            other.write_text("checkpoint")
+
+        checkpoint_file = CheckpointFile.find_stage(tmp_path, "encoder-sic")
+
+        assert checkpoint_file is not None
+        assert checkpoint_file.path == tmp_path / "encoder-sic.epoch=1-step=2.ckpt"
+
+    def test_returns_none_without_stage_checkpoint(self, tmp_path: Path) -> None:
+        (tmp_path / "last.ckpt").write_text("checkpoint")
+
+        assert CheckpointFile.find_stage(tmp_path, "encoder-sic") is None
+
+
 class TestLoadDict:
     def test_loads_plain_checkpoint(self, tmp_path: Path) -> None:
         """Load a checkpoint that contains only plain Python types and tensors."""
@@ -138,6 +161,29 @@ class TestLoadDict:
         """Suggest upgrading a checkpoint saved before the finaliser was separated."""
         path = tmp_path / "decoder.epoch=1-step=1.ckpt"
         torch.save(ckpt_state, path)
+
+        with pytest.raises(OutdatedCheckpointError) as exc_info:
+            CheckpointFile(path).load_dict()
+
+        assert f"cryocast checkpoint upgrade {path}" in str(exc_info.value)
+
+    @pytest.mark.parametrize(
+        "legacy_key",
+        ["encoder_sic_north.conv.weight", "sic-north.conv.weight"],
+        ids=["full-model", "decoder-stage"],
+    )
+    def test_refuses_encoders_outside_encoders(
+        self, legacy_key: str, tmp_path: Path
+    ) -> None:
+        """Suggest upgrading a checkpoint saved before encoders were collected."""
+        path = tmp_path / "last.ckpt"
+        torch.save(
+            {
+                "hyper_parameters": {"input_spaces": [{"name": "sic-north"}]},
+                "state_dict": {legacy_key: torch.ones(2)},
+            },
+            path,
+        )
 
         with pytest.raises(OutdatedCheckpointError) as exc_info:
             CheckpointFile(path).load_dict()
@@ -660,6 +706,44 @@ class TestUpgrade:
             {"state": {}, "param_groups": param_groups}
         ]
 
+    @pytest.mark.parametrize(
+        "legacy_key",
+        ["encoder_sic_north.conv.weight", "sic-north.conv.weight"],
+        ids=["full-model", "decoder-stage"],
+    )
+    def test_moves_encoder_weights_into_encoders(
+        self, legacy_key: str, tmp_path: Path
+    ) -> None:
+        """Move encoder weights into 'encoders' and keep the optimizer state."""
+        path = tmp_path / "checkpoints" / "last.ckpt"
+        path.parent.mkdir()
+        weight, other = torch.ones(2), torch.zeros(2)
+        optimizer_states = [
+            {"state": {0: {"exp_avg": other}}, "param_groups": [{"params": [0, 1]}]}
+        ]
+        torch.save(
+            {
+                "hyper_parameters": {"input_spaces": [{"name": "sic-north"}]},
+                "optimizer_states": optimizer_states,
+                "state_dict": {legacy_key: weight, "decoder.conv.weight": other},
+            },
+            path,
+        )
+
+        LegacyCheckpointFile(CheckpointFile(path)).upgrade()
+
+        upgraded = CheckpointFile(path).load_dict()
+        assert upgraded["state_dict"].keys() == {
+            "encoders.encoder_sic_north.conv.weight",
+            "decoder.conv.weight",
+        }
+        assert torch.equal(
+            upgraded["state_dict"]["encoders.encoder_sic_north.conv.weight"], weight
+        )
+        assert torch.equal(
+            upgraded["optimizer_states"][0]["state"][0]["exp_avg"], other
+        )
+
     def test_moves_finaliser_options_from_decoder_hyperparameters(
         self, tmp_path: Path
     ) -> None:
@@ -745,7 +829,9 @@ class TestUpgrade:
             for path in (checkpoint_file.path, checkpoint_file.config_path)
         ]
 
-        with caplog.at_level(logging.INFO, logger="cryocast.model_service.checkpoints"):
+        with caplog.at_level(
+            logging.INFO, logger="cryocast.model_service.legacy_checkpoints"
+        ):
             LegacyCheckpointFile(checkpoint_file).upgrade(trusted=True)
 
         assert [

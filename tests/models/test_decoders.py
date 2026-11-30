@@ -82,19 +82,19 @@ class TestCNNDecoder:
     @pytest.mark.parametrize(
         "test_n_layers", [1, 2, 5], ids=["layers1", "layers2", "layers5"]
     )
-    def test_latent_shape_errors(
+    def test_rejects_channels_not_divisible_by_layers(
         self, test_latent_chw: tuple[int, int, int], test_n_layers: int
     ) -> None:
         latent_space = DataSpace(
             name="latent", channels=test_latent_chw[0], shape=test_latent_chw[1:]
         )
         output_space = DataSpace(name="output", shape=(256, 256), channels=4)
-        with pytest.raises(
-            ValueError,
-            match=re.escape(
-                f"The number of input channels {test_latent_chw[0]} must be divisible by {2**test_n_layers}. Without this, it is not possible to apply {test_n_layers} convolutions."
-            ),
-        ):
+        msg = (
+            f"The number of input channels {test_latent_chw[0]} must be divisible by "
+            f"{2**test_n_layers}. Without this, it is not possible to apply "
+            f"{test_n_layers} convolutions."
+        )
+        with pytest.raises(ValueError, match=re.escape(msg)):
             CNNDecoder(
                 data_space_in=latent_space,
                 data_space_out=output_space,
@@ -192,7 +192,6 @@ class TestPiecewiseDecoder:
         test_patch_size: tuple[int, int],
         test_output_chw: tuple[int, int, int],
     ) -> None:
-        # Generate input and output spaces
         output_space = DataSpace(
             name="output", channels=test_output_chw[0], shape=test_output_chw[1:]
         )
@@ -210,7 +209,6 @@ class TestPiecewiseDecoder:
             name="input", channels=test_output_chw[0] * n_patches, shape=test_patch_size
         )
 
-        # Initialise decoder
         decoder = PiecewiseDecoder(
             conv_subblocks_initial=0,
             conv_subblocks_final=0,
@@ -220,7 +218,7 @@ class TestPiecewiseDecoder:
             use_hann_window=False,
         )
 
-        # Generate a sequentially increasing input tensor
+        # Use a sequentially increasing input
         input_ntchw = torch.arange(
             1,
             input_space.channels * input_space.shape[0] * input_space.shape[1] + 1,
@@ -229,39 +227,38 @@ class TestPiecewiseDecoder:
         input_min_val = input_ntchw.min().item()
         input_max_val = input_ntchw.max().item()
 
-        # Rollout the decoder and check that the output values are in the same range as the input values
+        # The output values must stay inside the range of the input values
         latent_ntchw = decoder.rollout(input_ntchw)
         assert latent_ntchw.shape == (1, 1, *output_space.chw)
         assert torch.all(input_min_val < latent_ntchw)
         assert torch.all(latent_ntchw < input_max_val)
 
-    def test_projects_channels_without_spatial_convolution(self) -> None:
+    # An (8, 8) output from (4, 4) patches at stride 2 needs 25 patches
+    @pytest.mark.parametrize(
+        ("test_in_channels", "n_projections"),
+        [(90, 1), (25, 0)],
+        ids=["channels-differ", "channels-match"],
+    )
+    def test_projects_channels_only_when_needed(
+        self, test_in_channels: int, n_projections: int
+    ) -> None:
         decoder = PiecewiseDecoder(
             conv_subblocks_initial=0,
             conv_subblocks_final=0,
-            data_space_in=DataSpace(name="input", channels=90, shape=(4, 4)),
+            data_space_in=DataSpace(
+                name="input", channels=test_in_channels, shape=(4, 4)
+            ),
             data_space_out=DataSpace(name="output", channels=1, shape=(8, 8)),
             use_final_normalisation=False,
         )
 
-        output = decoder(torch.randn(2, 90, 4, 4))
+        output = decoder(torch.randn(2, test_in_channels, 4, 4))
 
         assert output.shape == (2, 1, 8, 8)
+        # A projection is a channel mix with no spatial convolution
         convolutions = [m for m in decoder.modules() if isinstance(m, nn.Conv2d)]
-        assert len(convolutions) == 1
-        assert convolutions[0].kernel_size == (1, 1)
-
-    def test_no_projection_when_channels_match(self) -> None:
-        # An (8, 8) output from (4, 4) patches at stride 2 needs 25 patches
-        decoder = PiecewiseDecoder(
-            conv_subblocks_initial=0,
-            conv_subblocks_final=0,
-            data_space_in=DataSpace(name="input", channels=25, shape=(4, 4)),
-            data_space_out=DataSpace(name="output", channels=1, shape=(8, 8)),
-            use_final_normalisation=False,
-        )
-
-        assert not any(isinstance(m, nn.Conv2d) for m in decoder.modules())
+        assert len(convolutions) == n_projections
+        assert all(conv.kernel_size == (1, 1) for conv in convolutions)
 
 
 class TestDecoderCheckpointing:
