@@ -22,7 +22,6 @@ from .residual_downsample import ResidualDownsample
 from .residual_upsample import ResidualUpsample
 from .resizing_interpolation import ResizingInterpolation
 from .restrict_range import RestrictRange
-from .shift import Shift
 from .skip_connection import SkipConnection
 from .time_embed import TimeEmbed
 from .transformerblock import TransformerEncoderBlock
@@ -48,7 +47,6 @@ __all__ = [
     "ResidualUpsample",
     "ResizingInterpolation",
     "RestrictRange",
-    "Shift",
     "SkipConnection",
     "TimeEmbed",
     "TransformerEncoderBlock",
