@@ -3,6 +3,7 @@
 import pytest
 import torch
 from omegaconf import DictConfig
+from typing_extensions import override
 
 from cryocast.models import DDPM
 from cryocast.models.diffusion import GaussianDiffusion
@@ -68,6 +69,7 @@ class _OracleVelocity(torch.nn.Module):
         self.clean = clean
         self.visited: list[tuple[int, torch.Tensor]] = []
 
+    @override
     def forward(
         self, y: torch.Tensor, t: torch.Tensor, cond: torch.Tensor
     ) -> torch.Tensor:

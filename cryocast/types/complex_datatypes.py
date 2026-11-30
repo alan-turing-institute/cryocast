@@ -7,6 +7,7 @@ from typing import Any, Literal, Self, cast
 
 from omegaconf import DictConfig, OmegaConf
 from torch import Tensor
+from typing_extensions import override
 
 from .annotations import TensorNTCHW
 from .constants import SEA_ICE_THRESHOLD
@@ -23,16 +24,19 @@ class DataSpace:
         self._name = name
         self._shape = (int(shape[0]), int(shape[1]))
 
+    @override
     def __eq__(self, other: object) -> bool:
         """Compare DataSpaces by value rather than by identity."""
         if not isinstance(other, DataSpace):
             return NotImplemented
         return self._key == other._key
 
+    @override
     def __hash__(self) -> int:
         """Hash consistently with __eq__."""
         return hash(self._key)
 
+    @override
     def __repr__(self) -> str:
         """Show the DataSpace values."""
         return (
@@ -213,6 +217,7 @@ class ModelStepOutput(Mapping[str, Tensor]):
     target: TensorNTCHW
     loss: Tensor
 
+    @override
     def __getitem__(self, key: str) -> Tensor:
         """Get a tensor by key."""
         if key == "prediction":
@@ -224,12 +229,14 @@ class ModelStepOutput(Mapping[str, Tensor]):
         msg = f"Key {key} not found in ModelStepOutput"
         raise KeyError(msg)
 
+    @override
     def __iter__(self) -> Iterator[str]:
         """Iterate over the keys of ModelStepOutput."""
         yield "prediction"
         yield "target"
         yield "loss"
 
+    @override
     def __len__(self) -> int:
         """Return ModelStepOutput length."""
         return 3

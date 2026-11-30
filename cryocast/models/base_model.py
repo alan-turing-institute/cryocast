@@ -235,6 +235,7 @@ class BaseModel(LightningModule, ABC):
         return False
 
     @abstractmethod
+    @override
     def forward(self, inputs: dict[str, TensorNTCHW]) -> TensorNTCHW:
         """Forward step of the model.
 

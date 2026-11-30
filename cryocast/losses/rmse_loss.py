@@ -1,5 +1,6 @@
 import torch
 from torch import nn
+from typing_extensions import override
 
 
 class RMSELoss(nn.Module):
@@ -11,5 +12,6 @@ class RMSELoss(nn.Module):
         self.mse = nn.MSELoss()
         self.eps = eps  # avoids sqrt(0) producing NaN gradients
 
+    @override
     def forward(self, prediction: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
         return torch.sqrt(self.mse(prediction, target) + self.eps)

@@ -1,4 +1,5 @@
 import torch
+from typing_extensions import override
 
 from .base_daily_metric import BaseDailyMetric
 
@@ -12,9 +13,10 @@ class SpatialMeanGroundTruthPerForecastDay(BaseDailyMetric):
     themselves reveal.
     """
 
+    @override
     def _compute_errors(
         self,
-        preds: torch.Tensor,  # noqa: ARG002
+        preds: torch.Tensor,
         targets: torch.Tensor,
     ) -> torch.Tensor:
         return targets
@@ -27,9 +29,10 @@ class SpatialMeanPredictionPerForecastDay(BaseDailyMetric):
     versus ground truth across forecast steps.
     """
 
+    @override
     def _compute_errors(
         self,
         preds: torch.Tensor,
-        targets: torch.Tensor,  # noqa: ARG002
+        targets: torch.Tensor,
     ) -> torch.Tensor:
         return preds

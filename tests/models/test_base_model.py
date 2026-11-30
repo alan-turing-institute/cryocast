@@ -10,6 +10,7 @@ import torch
 from hydra.errors import InstantiationException
 from omegaconf import DictConfig, OmegaConf
 from torchmetrics import MeanSquaredError, Metric
+from typing_extensions import override
 
 import cryocast
 from cryocast.data import CombinedDataset, CommonDataModule, SingleDataset
@@ -74,6 +75,7 @@ class FakeDataModel(BaseModel):
         )
         self.model = torch.nn.Linear(1, 1)
 
+    @override
     def forward(self, inputs: dict[str, TensorNTCHW]) -> TensorNTCHW:
         """FakeData forward method."""
         b = next(iter(inputs.values())).shape[0]
@@ -98,6 +100,7 @@ def build_fake_data_model(**kwargs: Any) -> FakeDataModel:
 
 
 class EchoForecastModel(BaseModel):
+    @override
     def forward(self, inputs: dict[str, TensorNTCHW]) -> TensorNTCHW:
         """Return the "forecast" input unchanged to isolate metric accumulation."""
         return inputs["forecast"]

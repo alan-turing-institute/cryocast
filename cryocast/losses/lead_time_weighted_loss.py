@@ -20,6 +20,7 @@ import math
 
 import torch
 from torch import nn
+from typing_extensions import override
 
 from cryocast.types import NDIM_NTCHW, SupportsPerLeadTimeLoss
 
@@ -66,6 +67,7 @@ class LeadTimeWeightedLoss(nn.Module):
     def exponent(self) -> float:
         return self._exponent
 
+    @override
     def forward(self, prediction: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
         """Return the lead-time weighted scalar loss for NTCHW prediction/target."""
         if prediction.ndim != NDIM_NTCHW:

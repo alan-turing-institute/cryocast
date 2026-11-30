@@ -13,6 +13,7 @@ from typing import Any, ClassVar, cast
 import torch
 from omegaconf import DictConfig, OmegaConf
 from torch.serialization import get_unsafe_globals_in_checkpoint
+from typing_extensions import override
 
 from cryocast.exceptions import CheckpointUpgradeError, UntrustedCheckpointError
 from cryocast.types import DataSpace
@@ -59,7 +60,8 @@ class LegacyCheckpointFile:
     class _Unpickler(pickle.Unpickler):
         """Update legacy classes to the equivalent cryocast.X class."""
 
-        def find_class(self, module: str, name: str) -> Any:  # noqa: ANN401
+        @override
+        def find_class(self, module: str, name: str) -> Any:
             if module.split(".", maxsplit=1)[0] == LegacyCheckpointFile._PACKAGE:
                 module = "cryocast" + module.removeprefix(LegacyCheckpointFile._PACKAGE)
             cls = super().find_class(module, name)

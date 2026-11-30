@@ -1,6 +1,8 @@
 from pathlib import Path
 from typing import ClassVar
 
+from typing_extensions import override
+
 from cryocast.ingestion.preprocessors import CompositePreprocessor
 from cryocast.ingestion.preprocessors.ipreprocessor import IPreprocessor
 
@@ -12,7 +14,8 @@ class _RecordingPreprocessor(IPreprocessor):
         super().__init__(base_path, dataset_name)
         self.label = label
 
-    def process(self, *, overwrite: bool) -> None:  # noqa: ARG002
+    @override
+    def process(self, *, overwrite: bool) -> None:
         _RecordingPreprocessor.calls.append(self.label)
 
 

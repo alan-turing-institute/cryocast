@@ -9,6 +9,7 @@ from lightning.pytorch import Callback
 from netCDF4 import Dataset as NetCDFDataset
 from netCDF4 import Variable as NetCDFVariable
 from torch import Tensor
+from typing_extensions import override
 
 from cryocast.data import CombinedDataset
 from cryocast.types import CF_VARIABLE_ATTRIBUTES, NDIM_NTCHW, MaskType
@@ -126,8 +127,8 @@ class PredictionWriter(Callback):
             masks[mask_type] = mask.astype(np.int8)
         return masks
 
+    @staticmethod
     def _write_masks(
-        self,
         netcdf: NetCDFDataset,
         masks: Mapping[MaskType, np.ndarray],
     ) -> list[str]:
@@ -244,8 +245,8 @@ class PredictionWriter(Callback):
                 netcdf, variable_name, mask_names, observed=True
             )
 
+    @staticmethod
     def _create_field_variable(
-        self,
         netcdf: NetCDFDataset,
         variable_name: str,
         mask_names: list[str],
@@ -287,10 +288,11 @@ class PredictionWriter(Callback):
                 variable_name,
             )
 
+    @override
     def on_test_start(
         self,
         trainer: Trainer,
-        pl_module: LightningModule,  # noqa: ARG002
+        pl_module: LightningModule,
     ) -> None:
         """Initialise prediction export before evaluation batches run."""
         if not self.enabled:
@@ -307,22 +309,24 @@ class PredictionWriter(Callback):
         self._n_clipped.clear()
         self._initialise_file(self._dataset)
 
+    @override
     def on_test_batch_end(
         self,
-        trainer: Trainer,  # noqa: ARG002
-        pl_module: LightningModule,  # noqa: ARG002
+        trainer: Trainer,
+        pl_module: LightningModule,
         outputs: Tensor | Mapping[str, Any] | None,
-        batch: Any,  # noqa: ANN401, ARG002
-        batch_idx: int,  # noqa: ARG002
-        dataloader_idx: int = 0,  # noqa: ARG002
+        batch: Any,
+        batch_idx: int,
+        dataloader_idx: int = 0,
     ) -> None:
         """Append one evaluation batch to the NetCDF file."""
         if not self.enabled:
             return
         self._write_batch(outputs)
 
-    @staticmethod
+    @classmethod
     def _field_from_outputs(
+        cls,
         outputs: Tensor | Mapping[str, Any] | None,
         key: str,
         dataset: CombinedDataset,
@@ -348,7 +352,7 @@ class PredictionWriter(Callback):
                 f"dataset: {field.shape[1]} vs {dataset.n_forecast_steps}."
             )
             raise ValueError(msg)
-        return PredictionWriter._denormalise(field, dataset)
+        return cls._denormalise(field, dataset)
 
     def _clip_to_valid_range(
         self, variable: NetCDFVariable, values: np.ndarray
@@ -442,10 +446,11 @@ class PredictionWriter(Callback):
             self._file.close()
             self._file = None
 
+    @override
     def on_test_end(
         self,
-        trainer: Trainer,  # noqa: ARG002
-        pl_module: LightningModule,  # noqa: ARG002
+        trainer: Trainer,
+        pl_module: LightningModule,
     ) -> None:
         """Close the NetCDF file after evaluation."""
         if not self.enabled:
@@ -458,11 +463,12 @@ class PredictionWriter(Callback):
             self.output_path,
         )
 
+    @override
     def on_exception(
         self,
-        trainer: Trainer,  # noqa: ARG002
-        pl_module: LightningModule,  # noqa: ARG002
-        exception: BaseException,  # noqa: ARG002
+        trainer: Trainer,
+        pl_module: LightningModule,
+        exception: BaseException,
     ) -> None:
         """Close the NetCDF file if evaluation fails, leaving the partial output readable."""
         self._close()

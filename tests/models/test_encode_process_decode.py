@@ -10,6 +10,7 @@ from lightning import Trainer
 from omegaconf import DictConfig, OmegaConf
 from torch import nn
 from torch.utils.data import DataLoader
+from typing_extensions import override
 
 from cryocast.losses import LeadTimeWeightedLoss
 from cryocast.models import EncodeProcessDecode
@@ -44,6 +45,7 @@ class _ScaledEncoder(BaseEncoder):
         )
         self.scale = nn.Parameter(torch.tensor(scale))
 
+    @override
     def forward(self, x: TensorNCHW) -> TensorNCHW:
         return self.scale * x
 
@@ -55,6 +57,7 @@ class _OracleProcessor(BaseProcessor):
         super().__init__(computes_loss_in_latent_space=True, **kwargs)
         self.target: TensorNTCHW | None = None
 
+    @override
     def rollout(self, x: TensorNTCHW, y: TensorNTCHW | None = None) -> ProcessorOutput:
         assert y is not None
         assert y.shape[2] == x.shape[2]
@@ -84,6 +87,7 @@ class _PredictionProcessor(BaseProcessor):
         self.gain = nn.Parameter(torch.tensor(1.0))
         self.sample_mask: torch.Tensor | None = None
 
+    @override
     def rollout(self, x: TensorNTCHW, y: TensorNTCHW | None = None) -> ProcessorOutput:
         assert y is not None
         n_steps = self.n_steps or (
@@ -106,7 +110,8 @@ class _RepeatLastProcessor(BaseProcessor):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(computes_loss_in_latent_space=True, **kwargs)
 
-    def rollout(self, x: TensorNTCHW, y: TensorNTCHW | None = None) -> ProcessorOutput:  # noqa: ARG002
+    @override
+    def rollout(self, x: TensorNTCHW, y: TensorNTCHW | None = None) -> ProcessorOutput:
         return ProcessorOutput(
             prediction=x[:, -1:].repeat(1, self.n_forecast_steps, 1, 1, 1),
             loss=torch.zeros(()),
@@ -121,6 +126,7 @@ class _ScaledDecoder(BaseDecoder):
         self.channel = channel
         self.scale = nn.Parameter(torch.tensor(scale))
 
+    @override
     def forward(self, x: TensorNCHW) -> TensorNCHW:
         return x[:, self.channel : self.channel + 1] * self.scale
 
@@ -132,6 +138,7 @@ class _BatchNormDecoder(_ScaledDecoder):
         super().__init__(**kwargs)
         self.norm = nn.BatchNorm2d(1)
 
+    @override
     def forward(self, x: TensorNCHW) -> TensorNCHW:
         return self.norm(super().forward(x))
 

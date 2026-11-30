@@ -10,6 +10,7 @@ import numpy as np
 from anemoi.datasets import open_dataset
 from anemoi.datasets.usage.dataset import Dataset as AnemoiDataset
 from torch.utils.data import Dataset
+from typing_extensions import override
 
 from cryocast.types import ArrayCHW, ArrayTCHW, DataSpace, Hemisphere
 
@@ -271,6 +272,7 @@ class SingleDataset(Dataset):
         """Return the total length of the dataset."""
         return len(self.dates)
 
+    @override
     def __getitem__(self, idx: int) -> ArrayCHW:
         """Return normalised data for a single timestep in [C, H, W] format."""
         return self.normalise(self._chw_raw(idx))
