@@ -39,9 +39,8 @@ class MediaAnnotator:
             return " ".join(["Input datasets:", *parts])
         return None
 
-    def describe_dates(
-        self, forecast_date: datetime, history_ctx: Timespan | None
-    ) -> str:
+    @staticmethod
+    def describe_dates(forecast_date: datetime, history_ctx: Timespan | None) -> str:
         """Describe the history window and leadtime for a forecast date.
 
         Returns:

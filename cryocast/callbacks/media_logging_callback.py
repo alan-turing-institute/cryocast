@@ -356,8 +356,9 @@ class MediaLoggingCallback(Callback):
                     prefix=self.prefix,
                 )
 
+    @staticmethod
     def load_input_data(
-        self, dataset: CombinedDataset, forecast_dates: list[datetime]
+        dataset: CombinedDataset, forecast_dates: list[datetime]
     ) -> dict[str, tuple[list[str], ArrayTCHW]]:
         """Map each input group to its channel names and data on the forecast dates.
 

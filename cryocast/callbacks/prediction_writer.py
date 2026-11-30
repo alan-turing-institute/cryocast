@@ -127,8 +127,8 @@ class PredictionWriter(Callback):
             masks[mask_type] = mask.astype(np.int8)
         return masks
 
+    @staticmethod
     def _write_masks(
-        self,
         netcdf: NetCDFDataset,
         masks: Mapping[MaskType, np.ndarray],
     ) -> list[str]:
@@ -245,8 +245,8 @@ class PredictionWriter(Callback):
                 netcdf, variable_name, mask_names, observed=True
             )
 
+    @staticmethod
     def _create_field_variable(
-        self,
         netcdf: NetCDFDataset,
         variable_name: str,
         mask_names: list[str],
