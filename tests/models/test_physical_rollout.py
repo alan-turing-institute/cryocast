@@ -514,6 +514,22 @@ class TestConfigValidation:
                 },
             )
 
+    def test_physical_rollout_rejects_processor_without_forward(self) -> None:
+        """A processor that only overrides rollout cannot predict one step."""
+        model = _build_model(
+            rollout_space="physical",
+            processor={
+                "_target_": "cryocast.models.processors.GSTAProcessor",
+                "hid_channels": 8,
+                "n_blocks": 2,
+            },
+        )
+        with pytest.raises(
+            ValueError,
+            match="GSTAProcessor does not implement an autoregressive forward",
+        ):
+            model(_inputs(model))
+
     def test_residual_accepts_a_bounded_decoder(self) -> None:
         """A bounded output works for a residual (additive-skip) physical model.
 
