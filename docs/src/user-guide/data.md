@@ -93,7 +93,8 @@ It is distributed on the same 25 km EASE2 grid as the sea ice concentration reco
 Files are downloaded anonymously from `ftp://ftp.awi.de/sea_ice/product/cryosat2_smos/v206/nh/`.
 
 Each daily file is a 7-day running mean centred on the file date, and the dataset indexes files by that centre date.
-The value for a given date therefore includes observations from up to three days later; when thickness is used as a model input, the most recent history steps overlap the start of the forecast period.
+The value for a given date therefore includes observations from up to three days later, so thickness is effectively pre-smoothed: when it is used as a model input, the most recent history steps overlap the start of the forecast period.
+Indexing by the last day of the window instead would remove the future observations, but the later history days would still share most of their observations with each other, so the centre date is kept to match the product's own time coordinate.
 Satellite thickness retrievals are only possible during the freeze season (mid-October to mid-April), so summers are listed as missing dates.
 
 The datasets are detailed in:
@@ -106,7 +107,8 @@ and contain all variables in the product, of which these are used as model input
 - `analysis_sea_ice_thickness`: merged sea ice thickness (m)
 - `analysis_sea_ice_thickness_unc`: uncertainty on the merged sea ice thickness (m)
 
-Open water and land have no thickness, so missing values are filled with `0` for thickness and the other non-uncertainty variables (including `sea_ice_concentration` and `sea_ice_type`), and with a sentinel value of `99` for uncertainties.
+Open water and land have no thickness, so missing values are filled with `0` for all variables, including `sea_ice_concentration`, `sea_ice_type` and the uncertainties.
+Zero thickness is treated as known exactly, which keeps the uncertainty channels from acting as a land/sea mask.
 
 Both are part of the `full_north` and `sample_north` data groups, so `cryocast datasets create` with those groups also downloads them.
 They are only opened and used as inputs when selected by the variables config, so runs that do not select thickness do not need the thickness store.

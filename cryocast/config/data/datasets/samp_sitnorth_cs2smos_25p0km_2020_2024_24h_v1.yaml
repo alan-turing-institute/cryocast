@@ -36,8 +36,9 @@ samp-sitnorth-cs2smos-25p0km-2020-2024-24h-v1:
       - ftp:
           url: ftp://ftp.awi.de/sea_ice/product/cryosat2_smos/v206/nh/{date:strftime(%Y)}/{date:strftime(%m)}/W_XX-ESA,SMOS_CS2,NH_25KM_EASE2_{date:strftimedelta(-72h;%Y%m%d)}_{date:strftimedelta(72h;%Y%m%d)}_r_v206_01_l4sit.nc
 
-      # Open water / land have no thickness: replace NaNs with 0 for thickness-like
-      # variables and 99 for uncertainty variables
+      # Open water / land have no thickness: replace NaNs with 0. Uncertainties are
+      # also set to 0 (zero thickness is known exactly), so that the uncertainty
+      # channels do not act as a land/sea mask
       - nan-to-num:
           variables:
             - analysis_sea_ice_thickness
@@ -49,13 +50,10 @@ samp-sitnorth-cs2smos-25p0km-2020-2024-24h-v1:
             - sea_ice_concentration
             - sea_ice_type
             - correlation_length_scale
-          replace_with: 0.0
-      - nan-to-num:
-          variables:
             - analysis_sea_ice_thickness_unc
             - smos_sea_ice_thickness_uncertainty
             - cryosat_sea_ice_thickness_uncertainty
-          replace_with: 99
+          replace_with: 0.0
 
       # Set the geography to EASE2 25km grid
       - set-geography:
