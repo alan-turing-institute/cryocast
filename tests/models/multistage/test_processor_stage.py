@@ -18,6 +18,7 @@ from cryocast.types import (
     RolloutStrategy,
     SkipAnchorType,
     TensorNTCHW,
+    TrainingContext,
 )
 
 
@@ -217,6 +218,29 @@ class TestProcessorStage:
         # The resolved options are saved, so that a checkpoint reloads the same strategy
         assert processor_stage.hparams["rollout_space"] == expected.space
         assert processor_stage.hparams["skip_anchor"] == expected.anchor
+
+    def test_forwards_trade_compute_for_memory(
+        self,
+        data_context: DataContext,
+        training_context: TrainingContext,
+        decoder_stage: DecoderStage,
+        cfg_processor: DictConfig,
+    ) -> None:
+        processor_stage = ProcessorStage(
+            **data_context.to_kwargs(),
+            **training_context.to_kwargs(),
+            decoder=decoder_stage.decoder,
+            encoders=decoder_stage.encoders,
+            finaliser=decoder_stage.finaliser,
+            name="processor_2_to_1",
+            processor=cfg_processor,
+            trade_compute_for_memory=True,
+        )
+
+        assert processor_stage.trade_compute_for_memory
+        assert processor_stage.processor.recompute_steps
+        # The option is saved, so that a checkpoint reloads with the same setting
+        assert processor_stage.hparams["trade_compute_for_memory"]
 
     def test_shares_and_freezes_the_modules_of_the_decoder_stage(
         self,

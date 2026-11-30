@@ -1,5 +1,6 @@
 import logging
 import os
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -786,6 +787,33 @@ class TestModelService:
         assert model.decoder.frozen
         assert model.finaliser.frozen
         assert all(p.requires_grad for p in model.processor.parameters())
+
+    def test_processor_stage_forwards_trade_compute_for_memory(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The processor stage uses the checkpointing option of the full model."""
+        service = _build_multistage_service(tmp_path)
+        model = cast("EncodeProcessDecode", service.model)
+        monkeypatch.setattr(model, "trade_compute_for_memory", True)
+        # The diffusion processor rejects the option, so record the arguments only
+        mock_processor_stage = MagicMock()
+        monkeypatch.setattr(
+            sys.modules["cryocast.models.multistage.extract_stages"],
+            "ProcessorStage",
+            mock_processor_stage,
+        )
+        stage = next(
+            stage
+            for stage in extract_stages(
+                model, service.data_context, service.training_context
+            )
+            if stage.name == "processor"
+        )
+
+        stage.build()
+
+        mock_processor_stage.assert_called_once()
+        assert mock_processor_stage.call_args.kwargs["trade_compute_for_memory"]
 
     def test_trained_stage_weights_load_into_the_full_model(
         self, tmp_path: Path

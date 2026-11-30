@@ -103,6 +103,7 @@ def extract_stages(
             relaxation_tau=strategy.relaxation_tau,
             rollout_space=strategy.space,
             skip_anchor=strategy.anchor,
+            trade_compute_for_memory=model.trade_compute_for_memory,
         )
 
     return [

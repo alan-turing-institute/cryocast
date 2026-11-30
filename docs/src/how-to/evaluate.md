@@ -79,6 +79,10 @@ The file is `files/predictions.nc` in the run directory. W&B also shows it under
 
 Masked models output zero on land. Use the masks to tell land from open water.
 
+The file size increases with `n_forecast_steps`. For a 90-day forecast, refer to [Prediction file size](../user-guide/forecast-rollout.md#prediction-file-size).
+
+The export uses the date ranges in `data.split.test`. Do not run a separate prediction pass.
+
 To export a shorter period, change `data.split.test`.
 
 The export supports only one process.
@@ -91,11 +95,31 @@ When the evaluation is complete, the run appears in the W&B project `evaluate` u
 
 | Key | Contents |
 |-----|----------|
-| `output_static` | Static images of the forecast |
+| `output_static` | Static images of the forecast at the first and last lead times |
 | `output_video` | Videos of the forecast |
 | `input_static` | Static images of the raw input data, if `make_input_plots: true` |
 | `input_video` | Videos of the raw input data, if `make_input_plots: true` |
 | `Custom Charts` | Each metric for each forecast day |
+
+Two plot settings select the lead times of the static images:
+
+| Setting | Default |
+|---------|---------|
+| `show_first_lead` | `true` |
+| `show_last_lead` | `true` |
+
+Training and evaluation use the same defaults.
+The static input images (`input_static`) use the same lead times.
+
+To change a setting, override it on the command line.
+For training runs, use `train` in place of `evaluate`:
+
+```bash
+uv run cryocast evaluate ... ++evaluate.callbacks.media_logging.plot_spec.show_first_lead=false
+```
+
+If `make_static_plots` is `true`, set at least one of the two settings to `true`.
+If not, the callback stops with a `ValueError`.
 
 The charts and the videos show different views of the same evaluation:
 

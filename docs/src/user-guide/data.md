@@ -1,12 +1,13 @@
 # Data
 
-CryoCast uses [Anemoi](https://anemoi.readthedocs.io/projects/datasets/en/latest/) to download data from three sources:
+CryoCast uses [Anemoi](https://anemoi.readthedocs.io/projects/datasets/en/latest/) to download data from four sources:
 
 | Source | Contents | Dataset group |
 | --- | --- | --- |
 | [OSI SAF](#osi-saf-data) | Sea-ice concentration. This is an input and the forecast target | `sic-osisaf` |
 | [ERA5](#era5-data) | Atmospheric reanalysis fields | `era5` |
 | [Argo](#argo-float-data) | Ocean float observations | `float-argo` |
+| [CS2SMOS](#cs2smos-sea-ice-thickness) | Sea-ice thickness (northern hemisphere, freeze season only) | `sit-cs2smos` |
 
 There are separate datasets for the northern and southern hemispheres.
 Each source has a full dataset and a smaller sample dataset.
@@ -99,3 +100,51 @@ Some dates have no Argo data. Each new Argo dataset must list these dates. To fi
     ```
 
 The command downloads the full dataset and skips the missing dates. At the end of each Argo dataset, it logs the missing dates.
+
+## CS2SMOS sea ice thickness
+
+The Arctic sea-ice thickness comes from the [AWI CS2SMOS](https://spaces.awi.de/confluence/x/DwVmEQ) product (v2.06).
+This product merges CryoSat-2 radar altimetry and SMOS L-band radiometry.
+It uses the same 25 km EASE2 grid as the sea-ice concentration data, so it does not need reprojection.
+CryoCast downloads the files anonymously from `ftp://ftp.awi.de/sea_ice/product/cryosat2_smos/v206/nh/`.
+
+Each daily file is a 7-day running mean, centred on the file date.
+The dataset uses this centre date as the index, which is the time coordinate of the product.
+Thus the value for a date includes observations from up to three days after that date.
+When thickness is a model input, the last history steps overlap the start of the forecast period.
+
+!!! note
+    An index on the last day of the window removes the future observations.
+    But the last history days would still share most of their observations, so CryoCast uses the centre date.
+
+Satellites can measure thickness only in the freeze season, from mid-October to mid-April.
+The dataset lists the summer dates as missing dates.
+
+These files contain the dataset configs:
+
+- `cryocast/config/data/datasets/full_sitnorth_cs2smos_25p0km_2010_2025_24h_v1.yaml`
+- `cryocast/config/data/datasets/samp_sitnorth_cs2smos_25p0km_2020_2024_24h_v1.yaml`
+
+The datasets contain all the variables in the product. The models use these variables as inputs:
+
+| Variable | Description |
+| --- | --- |
+| `analysis_sea_ice_thickness` | Merged sea-ice thickness (m) |
+| `analysis_sea_ice_thickness_unc` | Uncertainty of the merged sea-ice thickness (m) |
+
+Open water and land have no thickness, so the value of all missing data is `0`.
+This applies to all variables, which includes `sea_ice_concentration`, `sea_ice_type` and the uncertainties.
+A thickness of zero has no uncertainty, so the uncertainty channels do not act as a land-sea mask.
+
+The `full_north` and `sample_north` data configs include these datasets, so `cryocast datasets create` with these configs also downloads them.
+CryoCast opens the thickness data only if the variables config selects it.
+Runs that do not use thickness do not need the thickness data.
+
+To train with thickness:
+
+1. Select the thickness variables with `variables=sic-osisaf-sit-cs2smos`.
+2. Let the thickness group be missing with `data/allow_missing=sit-cs2smos`. CryoCast then fills the summer days with a constant value in normalised units. If not, it drops each window that includes a summer day.
+
+```bash
+uv run cryocast train data=sample_north variables=sic-osisaf-sit-cs2smos data/allow_missing=sit-cs2smos
+```

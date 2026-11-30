@@ -120,6 +120,8 @@ The `evaluate.callbacks.media_logging` config controls the plots. For example, t
 uv run cryocast evaluate --checkpoint PATH_TO_A_CHECKPOINT evaluate.callbacks.media_logging.make_input_plots=true
 ```
 
+To change the style, the animation or the lead times of the static images, override keys in `evaluate.callbacks.media_logging.plot_spec`.
+
 For a full procedure, refer to [Evaluate a model](../how-to/evaluate.md).
 
 ## `sweep`
