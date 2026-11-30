@@ -8,7 +8,8 @@ import pytest
 import torch
 from omegaconf import DictConfig, OmegaConf
 
-from cryocast.model_service.checkpoints import CheckpointFile, LegacyCheckpointFile
+from cryocast.model_service.checkpoints import CheckpointFile
+from cryocast.model_service.legacy_checkpoints import LegacyCheckpointFile
 from cryocast.models.encoders import CNNEncoder, EncoderCollection
 from cryocast.models.multistage import EncoderStage
 from cryocast.types import DataContext, DataSpace, TrainingContext

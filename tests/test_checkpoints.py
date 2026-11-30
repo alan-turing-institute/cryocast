@@ -12,12 +12,13 @@ import pytest
 import torch
 from omegaconf import DictConfig, OmegaConf
 
-from cryocast.exceptions import CheckpointUpgradeError, UntrustedCheckpointError
-from cryocast.model_service.checkpoints import (
-    CheckpointFile,
-    LegacyCheckpointFile,
+from cryocast.exceptions import (
+    CheckpointUpgradeError,
     OutdatedCheckpointError,
+    UntrustedCheckpointError,
 )
+from cryocast.model_service.checkpoints import CheckpointFile
+from cryocast.model_service.legacy_checkpoints import LegacyCheckpointFile
 
 
 def _save_run_config(run_dir: Path, config: DictConfig) -> CheckpointFile:
@@ -806,7 +807,9 @@ class TestUpgrade:
             for path in (checkpoint_file.path, checkpoint_file.config_path)
         ]
 
-        with caplog.at_level(logging.INFO, logger="cryocast.model_service.checkpoints"):
+        with caplog.at_level(
+            logging.INFO, logger="cryocast.model_service.legacy_checkpoints"
+        ):
             LegacyCheckpointFile(checkpoint_file).upgrade(trusted=True)
 
         assert [
