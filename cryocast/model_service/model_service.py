@@ -757,10 +757,12 @@ class ModelService:
                 metrics=self.config["reporting"]["metrics"],
                 processor=self.config["model"]["processor"],
             )
+        full_model = cast("EncodeProcessDecode", self.model)
         processor_model = ProcessorStage.from_template(
             processor=self.config["model"]["processor"],
             decoder_model=decoder_model,
-            rollout_strategy=cast("EncodeProcessDecode", self.model).rollout_strategy,
+            rollout_strategy=full_model.rollout_strategy,
+            trade_compute_for_memory=full_model.trade_compute_for_memory,
             mask_dir=str(self.data_module.mask_directory),
         )
         log.info(

@@ -1379,7 +1379,9 @@ class TestModelService:
         rollout_strategy = RolloutStrategy(
             space=RolloutSpace.PHYSICAL, anchor=SkipAnchorType.PREVIOUS
         )
-        service.model_ = MagicMock(rollout_strategy=rollout_strategy)
+        service.model_ = MagicMock(
+            rollout_strategy=rollout_strategy, trade_compute_for_memory=True
+        )
         decoder_model = MagicMock()
         processor_model = MagicMock()
         processor_model.processor.data_space.chw = (4, 8, 8)
@@ -1409,6 +1411,7 @@ class TestModelService:
             processor=service.config_["model"]["processor"],
             decoder_model=decoder_model,
             rollout_strategy=service.model_.rollout_strategy,
+            trade_compute_for_memory=True,
             mask_dir=str(tmp_path),
         )
         processor_model.load_state_dict.assert_called_once_with("processor_state")

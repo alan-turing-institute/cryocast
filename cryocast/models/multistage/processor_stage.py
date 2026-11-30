@@ -52,19 +52,23 @@ class ProcessorStage(EncodeProcessDecode):
         processor: DictConfig,
         decoder_model: DecoderStage,
         rollout_strategy: RolloutStrategy,
+        trade_compute_for_memory: bool = False,
         mask_dir: str | None = None,
     ) -> "ProcessorStage":
         """Create a ProcessorStage from a trained DecoderStage.
 
         The encoders, decoder and training settings come from the DecoderStage. Give the
-        rollout strategy of the full model, so that the processor trains in the same
-        mode as the full model is finetuned and evaluated.
+        rollout strategy and `trade_compute_for_memory` option of the full model, so
+        that the processor trains in the same mode as the full model is finetuned and
+        evaluated.
 
         Args:
             processor: Config for the trainable processor.
             decoder_model: Trained DecoderStage that supplies the frozen encoders and
                 decoder.
             rollout_strategy: The rollout strategy of the full model.
+            trade_compute_for_memory: The `trade_compute_for_memory` option of the
+                full model.
             mask_dir: Directory that contains the masks for the finaliser, if any.
 
         """
@@ -84,6 +88,7 @@ class ProcessorStage(EncodeProcessDecode):
             rollout_space=rollout_strategy.space,
             skip_anchor=rollout_strategy.anchor,
             relaxation_tau=rollout_strategy.relaxation_tau,
+            trade_compute_for_memory=trade_compute_for_memory,
             scheduler=copy.deepcopy(decoder_model.scheduler_cfg),
             metrics=copy.deepcopy(list(decoder_model.metric_cfgs.values())),
         )

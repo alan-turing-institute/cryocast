@@ -236,6 +236,23 @@ class TestProcessorStage:
         assert processor_stage.hparams["rollout_space"] == expected.space
         assert processor_stage.hparams["skip_anchor"] == expected.anchor
 
+    def test_from_template_forwards_trade_compute_for_memory(
+        self,
+        decoder_stage: DecoderStage,
+        cfg_processor: DictConfig,
+    ) -> None:
+        processor_stage = ProcessorStage.from_template(
+            processor=cfg_processor,
+            decoder_model=decoder_stage,
+            rollout_strategy=RolloutStrategy.from_options(),
+            trade_compute_for_memory=True,
+        )
+
+        assert processor_stage.trade_compute_for_memory
+        assert processor_stage.processor.recompute_steps
+        # The option is saved, so that a checkpoint reloads with the same setting
+        assert processor_stage.hparams["trade_compute_for_memory"]
+
     def test_from_template_copies_frozen_finaliser_from_decoder_stage(
         self,
         encoder_stage: EncoderStage,
