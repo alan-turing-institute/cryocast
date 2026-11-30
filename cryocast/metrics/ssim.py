@@ -1,5 +1,6 @@
 import torch
 import torch.nn.functional as F
+from typing_extensions import override
 
 from .base_daily_metric import BaseDailyMetric
 
@@ -77,6 +78,7 @@ class SSIMPerForecastDay(BaseDailyMetric):
         kernel = self.kernel.to(images).expand(n_channels, 1, -1, -1).contiguous()
         return F.conv2d(images, kernel, padding=self.padding, groups=n_channels)
 
+    @override
     def _compute_errors(
         self, preds: torch.Tensor, targets: torch.Tensor
     ) -> torch.Tensor:

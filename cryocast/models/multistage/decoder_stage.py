@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 import hydra
 import torch
 from omegaconf import DictConfig
+from typing_extensions import override
 
 from cryocast.losses import LeadTimeWeightedLoss
 from cryocast.models import BaseModel
@@ -127,6 +128,7 @@ class DecoderStage(BaseModel):
             metrics=copy.deepcopy(list(encoders[0].metric_cfgs.values())),
         )
 
+    @override
     def forward(self, inputs: dict[str, TensorNTCHW]) -> TensorNTCHW:
         """Forward step of the model.
 
@@ -143,6 +145,7 @@ class DecoderStage(BaseModel):
         raw = self.decoder(torch.cat(latents, dim=1))
         return self.finaliser(raw, anchor=inputs["persistence"].squeeze(1)).unsqueeze(1)
 
+    @override
     def process_batch(
         self,
         batch: dict[str, TensorNTCHW],

@@ -18,6 +18,7 @@ import logging
 from typing import Any, ClassVar
 
 from torch import nn
+from typing_extensions import override
 
 from cryocast.models.common import GatedAttentionBlock
 from cryocast.types import ProcessorOutput, TensorNCHW, TensorNTCHW
@@ -101,7 +102,8 @@ class GSTAProcessor(BaseProcessor):
             )
         )
 
-    def rollout(self, x: TensorNTCHW, y: TensorNTCHW | None = None) -> ProcessorOutput:  # noqa: ARG002
+    @override
+    def rollout(self, x: TensorNTCHW, y: TensorNTCHW | None = None) -> ProcessorOutput:
         """Rollout the processor over a window of history/forecast timesteps."""
         # Get the initial shape of the input tensor
         n, _, c, h, w = x.shape

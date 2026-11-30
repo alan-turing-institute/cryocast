@@ -259,6 +259,7 @@ class BaseModel(LightningModule, ABC):
             compute_groups=False,
         )
 
+    @override
     def configure_optimizers(self) -> OptimizerLRScheduler:
         """Construct the optimizer and optional scheduler from the config."""
         # Create the optimizer
@@ -294,6 +295,7 @@ class BaseModel(LightningModule, ABC):
         )
 
     @abstractmethod
+    @override
     def forward(self, inputs: dict[str, TensorNTCHW]) -> TensorNTCHW:
         """Forward step of the model.
 
@@ -378,6 +380,7 @@ class BaseModel(LightningModule, ABC):
         """
         return batch
 
+    @override
     def test_step(
         self,
         batch: dict[str, TensorNTCHW],
@@ -412,6 +415,7 @@ class BaseModel(LightningModule, ABC):
 
         return ModelStepOutput(prediction, target, loss)
 
+    @override
     def training_step(
         self,
         batch: dict[str, TensorNTCHW],
@@ -443,6 +447,7 @@ class BaseModel(LightningModule, ABC):
 
         return ModelStepOutput(prediction, target, loss)
 
+    @override
     def validation_step(
         self,
         batch: dict[str, TensorNTCHW],

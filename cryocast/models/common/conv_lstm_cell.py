@@ -1,5 +1,6 @@
 import torch
 from torch import Tensor, nn
+from typing_extensions import override
 
 
 class ConvLSTMCell(nn.Module):
@@ -28,6 +29,7 @@ class ConvLSTMCell(nn.Module):
             padding=kernel_size // 2,
         )
 
+    @override
     def forward(self, x: Tensor, state: tuple[Tensor, Tensor]) -> tuple[Tensor, Tensor]:
         """Advance hidden and cell state by one timestep."""
         hidden, cell = state

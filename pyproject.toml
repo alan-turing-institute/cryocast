@@ -95,6 +95,7 @@ omit= [
 
 [tool.mypy]
 disable_error_code = ["import-untyped"]
+enable_error_code = ["explicit-override"]
 
 [tool.pytest.ini_options]
 addopts = [

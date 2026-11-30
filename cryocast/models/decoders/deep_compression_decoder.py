@@ -10,6 +10,7 @@ from collections.abc import Sequence
 from typing import Any, Literal
 
 from torch import nn
+from typing_extensions import override
 
 from cryocast.models.common import ResBlock, ResidualUpsample
 from cryocast.types import TensorNCHW
@@ -158,6 +159,7 @@ class DeepCompressionDecoder(BaseDecoder):
         # Combine the layers sequentially
         self.model = nn.Sequential(*layers)
 
+    @override
     def forward(self, x: TensorNCHW) -> TensorNCHW:
         """Forward step: decode latent space into output space with a DCAE decoder.
 

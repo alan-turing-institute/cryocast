@@ -1,5 +1,8 @@
+from abc import abstractmethod
+
 import torch
 from torchmetrics import Metric
+from typing_extensions import override
 
 from .helpers import AccumulatorMixin, LandMaskMixin, SingleChannelMetricMixin
 
@@ -68,10 +71,12 @@ class MeanIceAreaMetric(BaseIceAreaMetric):
         self.add_state("sum_errors", default=torch.tensor([]), dist_reduce_fx="sum")
         self.add_state("sample_count", default=torch.tensor(0), dist_reduce_fx="sum")
 
+    @abstractmethod
     def _batch_error(self, preds: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
         """Per-(batch, lead-time) error contribution, shape (B, T). Override in subclasses."""
         raise NotImplementedError
 
+    @override
     def update(self, preds: torch.Tensor, target: torch.Tensor) -> None:
         """Update the accumulators with a new batch.
 
@@ -86,6 +91,7 @@ class MeanIceAreaMetric(BaseIceAreaMetric):
         self._accumulate("sum_errors", error.sum(dim=0))  # Sum across batch dimension
         self.sample_count += error.shape[0]  # Increment count by batch size
 
+    @override
     def compute(self) -> torch.Tensor:
         """Compute the final metric in km²."""
         if self.sum_errors.numel() == 0:

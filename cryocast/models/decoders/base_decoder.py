@@ -1,3 +1,5 @@
+from typing_extensions import override
+
 from cryocast.models.common import Freezable, checkpointed_chunks
 from cryocast.types import DataSpace, TensorNCHW, TensorNTCHW
 
@@ -47,6 +49,7 @@ class BaseDecoder(Freezable):
         self.data_space_out = data_space_out
         self.name = data_space_out.name
 
+    @override
     def forward(self, x: TensorNCHW) -> TensorNCHW:
         """Forward step: decode latent space into output space for a single timestep.
 

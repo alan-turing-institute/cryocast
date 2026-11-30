@@ -5,6 +5,7 @@ import earthkit.data as ekd
 import pandas as pd
 from anemoi.transform.fields import new_fieldlist_from_list
 from anemoi.transform.filter import Filter
+from typing_extensions import override
 
 from cryocast.geotools import (
     GeographicField,
@@ -30,6 +31,7 @@ class SetGeographyFilter(Filter):
     def geography(self, shape: tuple[int, int]) -> GeographicGrid:
         return grid_factory.create(self.crs_, resolution=self.resolution_, shape=shape)
 
+    @override
     def forward(self, data: ekd.FieldList | pd.DataFrame) -> ekd.FieldList:
         """Wrap each input field with the configured geography.
 
