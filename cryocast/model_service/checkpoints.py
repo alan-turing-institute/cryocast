@@ -153,6 +153,37 @@ class CheckpointFile:
         log.debug("Found checkpoint at %s.", path)
         return cls(path)
 
+    @classmethod
+    def find_stage(
+        cls, checkpoint_dir: Path, stage_name: str
+    ) -> "CheckpointFile | None":
+        """Find the checkpoint of a training stage in a directory of checkpoints.
+
+        Args:
+            checkpoint_dir: A directory that may contain stage checkpoints.
+            stage_name: Name of the training stage (e.g. "encoder-era5").
+
+        Returns:
+            The last ``<stage>.epoch=<epoch>-step=<step>.ckpt`` file in sorted order,
+            or None if there is no such file.
+
+        """
+        matches = sorted(checkpoint_dir.glob(f"{stage_name}.epoch=*-step=*.ckpt"))
+        return cls(matches[-1]) if matches else None
+
+    @staticmethod
+    def stage_path(checkpoint_dir: Path, stage_name: str, filename: str) -> Path:
+        """Return the path of a stage checkpoint, which `find_stage` can find.
+
+        Args:
+            checkpoint_dir: The directory that holds the checkpoint.
+            stage_name: Name of the training stage (e.g. "encoder-era5").
+            filename: The Lightning checkpoint filename, which has the format
+                ``epoch=<epoch>-step=<step>.ckpt``.
+
+        """
+        return checkpoint_dir / f"{stage_name}.{filename}"
+
     @property
     def config_path(self) -> Path:
         """The config saved alongside the checkpoint, in the files directory."""

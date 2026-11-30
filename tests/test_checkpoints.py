@@ -103,6 +103,28 @@ class TestFindLast:
             CheckpointFile.find_last(checkpoint_dir)
 
 
+class TestFindStage:
+    def test_finds_checkpoint_at_stage_path(self, tmp_path: Path) -> None:
+        """Find a checkpoint saved at `stage_path`, ignoring other stages and files."""
+        path = CheckpointFile.stage_path(tmp_path, "encoder-sic", "epoch=1-step=2.ckpt")
+        for other in (
+            path,
+            tmp_path / "decoder.epoch=3-step=4.ckpt",
+            tmp_path / "last.ckpt",
+        ):
+            other.write_text("checkpoint")
+
+        checkpoint_file = CheckpointFile.find_stage(tmp_path, "encoder-sic")
+
+        assert checkpoint_file is not None
+        assert checkpoint_file.path == tmp_path / "encoder-sic.epoch=1-step=2.ckpt"
+
+    def test_returns_none_without_stage_checkpoint(self, tmp_path: Path) -> None:
+        (tmp_path / "last.ckpt").write_text("checkpoint")
+
+        assert CheckpointFile.find_stage(tmp_path, "encoder-sic") is None
+
+
 class TestLoadDict:
     def test_loads_plain_checkpoint(self, tmp_path: Path) -> None:
         """Load a checkpoint that contains only plain Python types and tensors."""

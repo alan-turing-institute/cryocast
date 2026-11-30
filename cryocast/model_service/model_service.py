@@ -15,7 +15,7 @@ from cryocast.compatibility.torch import (
 )
 from cryocast.data import CommonDataModule
 from cryocast.models import BaseModel
-from cryocast.models.multistage import TrainingStage, extract_stages
+from cryocast.models.multistage import extract_stages
 from cryocast.types import DataContext, TrainingContext
 from cryocast.utils import get_device_name
 
@@ -262,7 +262,12 @@ class ModelService:
                     stage.name,
                 )
                 continue
-            if checkpoint_file := self._find_stage_checkpoint(stage, checkpoint_dir):
+            checkpoint_file = (
+                CheckpointFile.find_stage(checkpoint_dir, stage.name)
+                if stage.resumable and checkpoint_dir is not None
+                else None
+            )
+            if checkpoint_file:
                 log.info(
                     "Skipping training for %s. Loaded checkpoint from %s.",
                     stage.name,
@@ -280,16 +285,6 @@ class ModelService:
             msg = "No stage trained, so there is no trainer to return."
             raise ValueError(msg)
         return trainer
-
-    @staticmethod
-    def _find_stage_checkpoint(
-        stage: TrainingStage, checkpoint_dir: Path | None
-    ) -> CheckpointFile | None:
-        """Return the latest checkpoint of a resumable stage, if there is one."""
-        if not stage.resumable or checkpoint_dir is None:
-            return None
-        matches = sorted(checkpoint_dir.glob(f"{stage.name}.epoch=*-step=*.ckpt"))
-        return CheckpointFile(matches[-1]) if matches else None
 
     def _merged_config(self, config_key: str) -> DictConfig:
         """Return the training config merged with the overrides of a stage."""
@@ -320,7 +315,11 @@ class ModelService:
 
         """
         checkpoint_dir = self.fitter.build_run_directory(trainer) / "checkpoints"
-        checkpoint_name = f"{stage_name}.epoch={trainer.current_epoch}-step={trainer.global_step}.ckpt"
+        checkpoint_path = CheckpointFile.stage_path(
+            checkpoint_dir,
+            stage_name,
+            f"epoch={trainer.current_epoch}-step={trainer.global_step}.ckpt",
+        )
         # Check for existing best checkpoints
         best_model_paths = set(
             filter(
@@ -333,27 +332,23 @@ class ModelService:
         )
         if not best_model_paths:
             # Save a new checkpoint at the desired path
-            trainer.save_checkpoint(
-                checkpoint_dir / checkpoint_name, weights_only=False
-            )
+            trainer.save_checkpoint(checkpoint_path, weights_only=False)
         elif len(best_model_paths) == 1:
             # Move a checkpoint that already exists to the desired path
             best_model_path = Path(best_model_paths.pop())
-            checkpoint_name = f"{stage_name}.{best_model_path.name}"
+            checkpoint_path = CheckpointFile.stage_path(
+                checkpoint_dir, stage_name, best_model_path.name
+            )
             if trainer.is_global_zero:
-                shutil.move(best_model_path, checkpoint_dir / checkpoint_name)
+                shutil.move(best_model_path, checkpoint_path)
             # Ensure all ranks see the moved file before proceeding
             trainer.strategy.barrier()
         else:
             msg = f"Cannot determine which of {len(best_model_paths)} checkpoints to save."
             raise ValueError(msg)
         if trainer.is_global_zero:
-            log.info(
-                "Saved %s checkpoint to %s.",
-                stage_name,
-                checkpoint_dir / checkpoint_name,
-            )
-        return CheckpointFile(checkpoint_dir / checkpoint_name)
+            log.info("Saved %s checkpoint to %s.", stage_name, checkpoint_path)
+        return CheckpointFile(checkpoint_path)
 
     def _verify_model_matches_data(self) -> None:
         """Check that the data has the shape that the model was trained with.
