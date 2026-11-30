@@ -260,7 +260,7 @@ class EncodeProcessDecode(BaseModel):
                         self._apply_batch_transfer_handler(batch)
                     )
                     normaliser.update(
-                        self._encode_inputs(processed),
+                        self.encoders(processed),
                         self.objective._encode_future_inputs(self, processed),
                     )
                     if normaliser.is_fitted:
