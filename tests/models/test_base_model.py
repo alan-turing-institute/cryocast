@@ -1,6 +1,6 @@
 import logging
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, ClassVar, cast
 from unittest.mock import MagicMock
 
 import lightning
@@ -12,6 +12,7 @@ from omegaconf import DictConfig, OmegaConf
 from torchmetrics import MeanSquaredError, Metric
 
 import cryocast
+from cryocast.data import CombinedDataset, CommonDataModule, SingleDataset
 from cryocast.losses import AMSELoss, LeadTimeWeightedLoss, RMSELoss
 from cryocast.metrics import (
     CentroidErrorPerForecastDay,
@@ -79,6 +80,23 @@ class FakeDataModel(BaseModel):
         return torch.randn(b, self.n_forecast_steps, *self.output_space.chw)
 
 
+def build_fake_data_model(**kwargs: Any) -> FakeDataModel:
+    """Build a minimal FakeDataModel. Keyword arguments replace the defaults."""
+    return FakeDataModel(
+        **{
+            "name": "fake data",
+            "input_spaces": [{"channels": 1, "name": "input", "shape": (2, 2)}],
+            "n_forecast_steps": 1,
+            "n_history_steps": 1,
+            "output_space": {"channels": 1, "name": "target", "shape": (2, 2)},
+            "optimizer": DictConfig({}),
+            "scheduler": DictConfig({}),
+            "lr_scheduler": DictConfig({}),
+            **kwargs,
+        }
+    )
+
+
 class EchoForecastModel(BaseModel):
     def forward(self, inputs: dict[str, TensorNTCHW]) -> TensorNTCHW:
         """Return the "forecast" input unchanged to isolate metric accumulation."""
@@ -98,15 +116,8 @@ class TestBaseModel:
         self, n_forecast_steps: int, n_history_steps: int, match: str
     ) -> None:
         with pytest.raises(ValueError, match=match):
-            FakeDataModel(
-                name="fake data",
-                input_spaces=[{"channels": 1, "name": "input", "shape": (2, 2)}],
-                n_forecast_steps=n_forecast_steps,
-                n_history_steps=n_history_steps,
-                output_space={"channels": 1, "name": "target", "shape": (2, 2)},
-                optimizer=DictConfig({}),
-                scheduler=DictConfig({}),
-                lr_scheduler=DictConfig({}),
+            build_fake_data_model(
+                n_forecast_steps=n_forecast_steps, n_history_steps=n_history_steps
             )
 
     @pytest.mark.parametrize(
@@ -117,15 +128,9 @@ class TestBaseModel:
     def test_init_target_variable_indices(
         self, target_variable_indices: list[int] | None, expected: list[int]
     ) -> None:
-        model = FakeDataModel(
-            name="fake data",
+        model = build_fake_data_model(
             input_spaces=[{"channels": 4, "name": "input", "shape": (2, 2)}],
-            n_forecast_steps=1,
-            n_history_steps=1,
             output_space={"channels": 2, "name": "target", "shape": (2, 2)},
-            optimizer=DictConfig({}),
-            scheduler=DictConfig({}),
-            lr_scheduler=DictConfig({}),
             target_variable_indices=target_variable_indices,
         )
         assert model.target_variable_indices == expected
@@ -141,15 +146,9 @@ class TestBaseModel:
             match=rf"output_space has 2 channel\(s\) but target_variable_indices "
             rf"selects {len(target_variable_indices)}",
         ):
-            FakeDataModel(
-                name="fake data",
+            build_fake_data_model(
                 input_spaces=[{"channels": 4, "name": "input", "shape": (2, 2)}],
-                n_forecast_steps=1,
-                n_history_steps=1,
                 output_space={"channels": 2, "name": "target", "shape": (2, 2)},
-                optimizer=DictConfig({}),
-                scheduler=DictConfig({}),
-                lr_scheduler=DictConfig({}),
                 target_variable_indices=target_variable_indices,
             )
 
@@ -163,8 +162,12 @@ class TestBaseModel:
         [(1, 432, 432), (19, 10, 20)],
         ids=lambda chw: "output-{}x{}x{}".format(*chw),
     )
-    @pytest.mark.parametrize("test_n_forecast_steps", [1, 2, 5])
-    @pytest.mark.parametrize("test_n_history_steps", [1, 2, 5])
+    @pytest.mark.parametrize(
+        "test_n_forecast_steps", [1, 2, 5], ids=lambda n: f"forecast{n}"
+    )
+    @pytest.mark.parametrize(
+        "test_n_history_steps", [1, 2, 5], ids=lambda n: f"history{n}"
+    )
     def test_init_valid(
         self,
         test_input_chw: tuple[int, int, int],
@@ -172,29 +175,25 @@ class TestBaseModel:
         test_n_history_steps: int,
         test_output_chw: tuple[int, int, int],
     ) -> None:
-        input_space = DictConfig(
-            {
-                "channels": test_input_chw[0],
-                "name": "input",
-                "shape": test_input_chw[1:],
-            }
-        )
-        output_space = DictConfig(
-            {
-                "channels": test_output_chw[0],
-                "name": "target",
-                "shape": test_output_chw[1:],
-            }
-        )
-        model = FakeDataModel(
-            name="fake data",
-            input_spaces=[input_space],
+        model = build_fake_data_model(
+            input_spaces=[
+                DictConfig(
+                    {
+                        "channels": test_input_chw[0],
+                        "name": "input",
+                        "shape": test_input_chw[1:],
+                    }
+                )
+            ],
             n_forecast_steps=test_n_forecast_steps,
             n_history_steps=test_n_history_steps,
-            output_space=output_space,
-            optimizer=DictConfig({}),
-            scheduler=DictConfig({}),
-            lr_scheduler=DictConfig({}),
+            output_space=DictConfig(
+                {
+                    "channels": test_output_chw[0],
+                    "name": "target",
+                    "shape": test_output_chw[1:],
+                }
+            ),
         )
         assert model.name == "fake data"
         assert model.input_spaces[0].channels == test_input_chw[0]
@@ -214,33 +213,22 @@ class TestBaseModel:
     def test_init_mask_dir_without_land_mask_does_not_raise(
         self, tmp_path: Path
     ) -> None:
-        model = FakeDataModel(
-            name="fake data",
-            input_spaces=[{"channels": 1, "name": "input", "shape": (2, 2)}],
-            mask_dir=tmp_path,
-            n_forecast_steps=1,
-            n_history_steps=1,
-            output_space={"channels": 1, "name": "target", "shape": (2, 2)},
-            optimizer=DictConfig({}),
-            scheduler=DictConfig({}),
-            lr_scheduler=DictConfig({}),
-        )
+        model = build_fake_data_model(mask_dir=tmp_path)
         assert getattr(model.train_metrics["accuracy"], "land_mask", None) is None
+
+    def test_init_mask_dir_with_land_mask_is_used(self, tmp_path: Path) -> None:
+        np.save(tmp_path / "land_mask.npy", np.ones((2, 2), dtype=np.uint8))
+        model = build_fake_data_model(mask_dir=tmp_path)
+        assert model.train_metrics["accuracy"].get_buffer("land_mask").all()
+        # The land mask is passed to metrics without being written into their configs
+        assert all("land_mask" not in spec for spec in model.metric_cfgs.values())
+        assert all("land_mask" not in spec for spec in DEFAULT_METRICS)
 
     def test_legacy_checkpoint_loads_with_replacement_metrics(
         self, tmp_path: Path
     ) -> None:
         """Checkpoints that saved plain metric names load when given new metrics."""
-        model = FakeDataModel(
-            name="fake data",
-            input_spaces=[{"channels": 1, "name": "input", "shape": (2, 2)}],
-            n_forecast_steps=1,
-            n_history_steps=1,
-            output_space={"channels": 1, "name": "target", "shape": (2, 2)},
-            optimizer=DictConfig({}),
-            scheduler=DictConfig({}),
-            lr_scheduler=DictConfig({}),
-        )
+        model = build_fake_data_model()
         checkpoint_file = tmp_path / "legacy.ckpt"
         torch.save(
             {
@@ -267,94 +255,32 @@ class TestBaseModel:
         assert "metrics" not in model.hparams
         assert "metrics" not in loaded.hparams
 
-    def test_init_mask_dir_with_land_mask_is_used(self, tmp_path: Path) -> None:
-        np.save(tmp_path / "land_mask.npy", np.ones((2, 2), dtype=np.uint8))
-        model = FakeDataModel(
-            name="fake data",
-            input_spaces=[{"channels": 1, "name": "input", "shape": (2, 2)}],
-            mask_dir=tmp_path,
-            n_forecast_steps=1,
-            n_history_steps=1,
-            output_space={"channels": 1, "name": "target", "shape": (2, 2)},
-            optimizer=DictConfig({}),
-            scheduler=DictConfig({}),
-            lr_scheduler=DictConfig({}),
-        )
-        land_mask = getattr(model.train_metrics["accuracy"], "land_mask")  # noqa: B009
-        assert land_mask.all()
-        # The land mask is passed to metrics without being written into their configs
-        assert all("land_mask" not in spec for spec in model.metric_cfgs.values())
-        assert all("land_mask" not in spec for spec in DEFAULT_METRICS)
-
-    def test_loss(
-        self, cfg_input_space: DictConfig, cfg_output_space: DictConfig
-    ) -> None:
-        model = FakeDataModel(
-            name="fake data",
-            input_spaces=[cfg_input_space],
-            n_forecast_steps=1,
-            n_history_steps=1,
-            output_space=cfg_output_space,
-            optimizer=DictConfig({}),
-            scheduler=DictConfig({}),
-            lr_scheduler=DictConfig({}),
-        )
-        # Test loss
+    def test_loss(self) -> None:
+        model = build_fake_data_model()
         prediction = torch.zeros(1, 1, 1, 1)
         target = torch.ones(1, 1, 1, 1)
         assert model.loss(prediction, target) == torch.tensor(0.375)
 
-    def test_optimizer(
-        self,
-        cfg_input_space: DictConfig,
-        cfg_optimizer: DictConfig,
-        cfg_output_space: DictConfig,
-    ) -> None:
-        model = FakeDataModel(
-            name="fake data",
-            input_spaces=[cfg_input_space],
-            n_forecast_steps=1,
-            n_history_steps=1,
-            output_space=cfg_output_space,
-            optimizer=cfg_optimizer,
-            scheduler=DictConfig({}),
-            lr_scheduler=DictConfig({}),
-        )
-        opt_sched_cfg = model.configure_optimizers()
-        assert isinstance(opt_sched_cfg, dict)
-        optimizer = opt_sched_cfg.get("optimizer", None)
-        assert isinstance(optimizer, torch.optim.Optimizer)
-        assert isinstance(optimizer, torch.optim.AdamW)
-        assert optimizer.defaults["lr"] == 5e-4
-
-    def test_scheduler(
-        self,
-        cfg_input_space: DictConfig,
-        cfg_optimizer: DictConfig,
-        cfg_output_space: DictConfig,
-        cfg_scheduler: DictConfig,
+    def test_configure_optimizers(
+        self, cfg_optimizer: DictConfig, cfg_scheduler: DictConfig
     ) -> None:
         # Use non-default values so that the test fails if the config is ignored
         lr_scheduler = DictConfig(
             {"frequency": 2, "interval": "step", "monitor": "validation_loss"}
         )
-        model = FakeDataModel(
-            name="dummy",
-            input_spaces=[cfg_input_space],
-            n_forecast_steps=1,
-            n_history_steps=1,
-            output_space=cfg_output_space,
-            optimizer=cfg_optimizer,
-            scheduler=cfg_scheduler,
-            lr_scheduler=lr_scheduler,
+        model = build_fake_data_model(
+            optimizer=cfg_optimizer, scheduler=cfg_scheduler, lr_scheduler=lr_scheduler
         )
         opt_sched_cfg = model.configure_optimizers()
         assert isinstance(opt_sched_cfg, dict)
-        lr_scheduler_cfg = opt_sched_cfg.get("lr_scheduler", None)
+        optimizer = opt_sched_cfg.get("optimizer")
+        assert isinstance(optimizer, torch.optim.AdamW)
+        assert optimizer.defaults["lr"] == 5e-4
+        lr_scheduler_cfg = opt_sched_cfg.get("lr_scheduler")
         assert isinstance(lr_scheduler_cfg, dict)
-        scheduler = lr_scheduler_cfg.get("scheduler", None)
-        assert isinstance(scheduler, torch.optim.lr_scheduler.LRScheduler)
+        scheduler = lr_scheduler_cfg.get("scheduler")
         assert isinstance(scheduler, torch.optim.lr_scheduler.LinearLR)
+        assert scheduler.optimizer is optimizer
         assert scheduler.start_factor == 0.2
         assert scheduler.end_factor == 0.8
         assert lr_scheduler_cfg.get("frequency") == 2
@@ -375,34 +301,19 @@ class TestBaseModel:
         *,
         step_name: str,
     ) -> None:
-        batch_size = n_history_steps = n_forecast_steps = 1
+        output_shape = (1, 1, cfg_output_space.channels, *cfg_output_space.shape)
         batch = {
-            cfg_input_space["name"]: torch.randn(
-                batch_size,
-                n_history_steps,
-                cfg_input_space["channels"],
-                cfg_input_space["shape"][0],
-                cfg_input_space["shape"][1],
+            cfg_input_space.name: torch.randn(
+                1, 1, cfg_input_space.channels, *cfg_input_space.shape
             ),
-            cfg_output_space["name"]: torch.randn(
-                batch_size,
-                n_forecast_steps,
-                cfg_output_space["channels"],
-                cfg_output_space["shape"][0],
-                cfg_output_space["shape"][1],
-            ),
+            cfg_output_space.name: torch.randn(output_shape),
         }
-        model = FakeDataModel(
-            name="fake data",
+        model = build_fake_data_model(
             input_spaces=[cfg_input_space],
-            n_forecast_steps=n_forecast_steps,
-            n_history_steps=n_history_steps,
             output_space=cfg_output_space,
             optimizer=cfg_optimizer,
             scheduler=cfg_scheduler,
-            lr_scheduler=DictConfig({}),
         )
-        output_shape = batch["target"].shape
         output = getattr(model, step_name)(batch, 0)
         assert isinstance(output, ModelStepOutput)
         assert output.prediction.shape == output_shape
@@ -422,29 +333,20 @@ class TestBaseModel:
         has_climatology: bool,
     ) -> None:
         """The climatology baseline is only accumulated from batches that carry it."""
-        output_shape = (
-            1,
-            1,
-            cfg_output_space["channels"],
-            *cfg_output_space["shape"],
-        )
+        output_shape = (1, 1, cfg_output_space.channels, *cfg_output_space.shape)
         batch = {
-            cfg_input_space["name"]: torch.randn(
-                1, 1, cfg_input_space["channels"], *cfg_input_space["shape"]
+            cfg_input_space.name: torch.randn(
+                1, 1, cfg_input_space.channels, *cfg_input_space.shape
             ),
-            cfg_output_space["name"]: torch.rand(output_shape),
+            cfg_output_space.name: torch.rand(output_shape),
         }
         if has_climatology:
             batch["climatology"] = torch.rand(output_shape)
-        model = FakeDataModel(
-            name="fake data",
+        model = build_fake_data_model(
             input_spaces=[cfg_input_space],
-            n_forecast_steps=1,
-            n_history_steps=1,
             output_space=cfg_output_space,
             optimizer=cfg_optimizer,
             scheduler=cfg_scheduler,
-            lr_scheduler=DictConfig({}),
         )
 
         model.test_step(batch, 0)
@@ -461,36 +363,20 @@ class TestBaseModel:
         cfg_scheduler: DictConfig,
     ) -> None:
         """A second target channel must not be folded into single-channel metrics."""
-        two_channel_output_space = DictConfig(
-            {"channels": 2, "name": "target", "shape": (16, 16)}
-        )
-        batch_size = n_history_steps = n_forecast_steps = 1
         batch = {
-            cfg_input_space["name"]: torch.randn(
-                batch_size,
-                n_history_steps,
-                cfg_input_space["channels"],
-                cfg_input_space["shape"][0],
-                cfg_input_space["shape"][1],
+            cfg_input_space.name: torch.randn(
+                1, 1, cfg_input_space.channels, *cfg_input_space.shape
             ),
-            two_channel_output_space["name"]: torch.randn(
-                batch_size,
-                n_forecast_steps,
-                two_channel_output_space["channels"],
-                two_channel_output_space["shape"][0],
-                two_channel_output_space["shape"][1],
-            ),
+            "target": torch.randn(1, 1, 2, 16, 16),
         }
         with caplog.at_level(logging.WARNING):
-            model = FakeDataModel(
-                name="fake data",
+            model = build_fake_data_model(
                 input_spaces=[cfg_input_space],
-                n_forecast_steps=n_forecast_steps,
-                n_history_steps=n_history_steps,
-                output_space=two_channel_output_space,
+                output_space=DictConfig(
+                    {"channels": 2, "name": "target", "shape": (16, 16)}
+                ),
                 optimizer=cfg_optimizer,
                 scheduler=cfg_scheduler,
-                lr_scheduler=DictConfig({}),
             )
         assert "Disabling single-channel metrics for FakeDataModel" in caplog.text
         assert "accuracy" in caplog.text
@@ -508,22 +394,8 @@ class TestBaseModel:
 
 
 class TestBaseModelMetricSelection:
-    @staticmethod
-    def _build_model(metrics: list[Any]) -> FakeDataModel:
-        return FakeDataModel(
-            name="fake data",
-            input_spaces=[{"channels": 1, "name": "input", "shape": (2, 2)}],
-            metrics=metrics,
-            n_forecast_steps=1,
-            n_history_steps=1,
-            output_space={"channels": 1, "name": "target", "shape": (2, 2)},
-            optimizer=DictConfig({}),
-            scheduler=DictConfig({}),
-            lr_scheduler=DictConfig({}),
-        )
-
     def test_default_config_builds_every_metric(self) -> None:
-        model = self._build_model(DEFAULT_METRICS)
+        model = build_fake_data_model(metrics=DEFAULT_METRICS)
 
         assert set(model.train_metrics.keys()) == set(model.metric_cfgs)
         assert len(model.metric_cfgs) == 13
@@ -536,12 +408,14 @@ class TestBaseModelMetricSelection:
     def test_non_fss_metric_selection(
         self, metric_name: str, metric_type: type
     ) -> None:
-        model = self._build_model([metric_spec(metric_name, metric_type)])
+        model = build_fake_data_model(metrics=[metric_spec(metric_name, metric_type)])
 
         assert set(model.train_metrics.keys()) == {metric_name}
         assert isinstance(model.train_metrics[metric_name], metric_type)
 
-    @pytest.mark.parametrize("neighbourhood_size", [1, 3, 7, 15])
+    @pytest.mark.parametrize(
+        "neighbourhood_size", [1, 3, 7, 15], ids=lambda n: f"neighbourhood{n}"
+    )
     def test_fss_metric_neighbourhood_size_from_config(
         self, neighbourhood_size: int
     ) -> None:
@@ -550,29 +424,40 @@ class TestBaseModelMetricSelection:
             FractionalSkillScorePerForecastDay,
             neighbourhood_size=neighbourhood_size,
         )
-        model = self._build_model([spec])
+        model = build_fake_data_model(metrics=[spec])
 
         metric = model.train_metrics["fss"]
         assert isinstance(metric, FractionalSkillScorePerForecastDay)
         assert metric.neighbourhood_size == neighbourhood_size
 
-    def test_multiple_metrics_are_all_present_and_exclusive(self) -> None:
-        specs = [
-            metric_spec("accuracy", IceNetAccuracyPerForecastDay),
-            metric_spec("rmse", RMSEPerForecastDay),
-            metric_spec(
-                "fss_7", FractionalSkillScorePerForecastDay, neighbourhood_size=7
-            ),
-            metric_spec("ssim", SSIMPerForecastDay),
-        ]
-        model = self._build_model(specs)
+    @pytest.mark.parametrize(
+        "specs",
+        [
+            [],
+            [
+                metric_spec("accuracy", IceNetAccuracyPerForecastDay),
+                metric_spec("rmse", RMSEPerForecastDay),
+                metric_spec(
+                    "fss_7", FractionalSkillScorePerForecastDay, neighbourhood_size=7
+                ),
+                metric_spec("ssim", SSIMPerForecastDay),
+            ],
+        ],
+        ids=["empty", "four-metrics"],
+    )
+    def test_selected_metrics_are_built(self, specs: list[dict[str, Any]]) -> None:
+        model = build_fake_data_model(metrics=specs)
 
-        assert set(model.train_metrics.keys()) == {"accuracy", "rmse", "fss_7", "ssim"}
+        names = [spec["name"] for spec in specs]
+        assert set(model.train_metrics.keys()) == set(names)
+        assert list(model.metric_cfgs) == names
+        # The original config entries are kept so that they can be passed on unchanged
+        assert list(model.metric_cfgs.values()) == specs
 
     def test_metric_collections_are_built_identically(self) -> None:
         """train/test/validation metrics are independent copies of one selection."""
-        model = self._build_model(
-            [
+        model = build_fake_data_model(
+            metrics=[
                 metric_spec("accuracy", IceNetAccuracyPerForecastDay),
                 metric_spec("mae", MAEPerForecastDay),
             ]
@@ -585,33 +470,15 @@ class TestBaseModelMetricSelection:
         )
         assert model.train_metrics["mae"] is not model.test_metrics["mae"]
 
-    def test_empty_metrics_list_builds_no_metrics(self) -> None:
-        model = self._build_model([])
-
-        assert set(model.train_metrics.keys()) == set()
-
-    def test_model_metric_names_and_specs(self) -> None:
-        specs = [
-            metric_spec("accuracy", IceNetAccuracyPerForecastDay),
-            metric_spec(
-                "fss_9", FractionalSkillScorePerForecastDay, neighbourhood_size=9
-            ),
-        ]
-        model = self._build_model(specs)
-
-        assert list(model.metric_cfgs) == ["accuracy", "fss_9"]
-        # The original config entries are kept so that they can be passed on unchanged
-        assert list(model.metric_cfgs.values()) == specs
-
     def test_metric_accepts_dictconfig(self) -> None:
         spec = OmegaConf.create(metric_spec("my_mae", MAEPerForecastDay))
-        model = self._build_model([spec])
+        model = build_fake_data_model(metrics=[spec])
 
         assert isinstance(model.train_metrics["my_mae"], MAEPerForecastDay)
 
     def test_metric_without_land_mask_mixin_is_not_given_land_mask(self) -> None:
         """Non-LandMaskMixin metrics need not accept a land_mask argument."""
-        model = self._build_model([metric_spec("mse", MeanSquaredError)])
+        model = build_fake_data_model(metrics=[metric_spec("mse", MeanSquaredError)])
 
         assert isinstance(model.train_metrics["mse"], MeanSquaredError)
 
@@ -629,7 +496,7 @@ class TestBaseModelMetricSelection:
         with pytest.raises(
             TypeError, match="must be a mapping with 'name' and '_target_' keys"
         ):
-            self._build_model([spec])
+            build_fake_data_model(metrics=[spec])
 
     def test_duplicate_metric_name_raises(self) -> None:
         specs = [
@@ -637,14 +504,14 @@ class TestBaseModelMetricSelection:
             metric_spec("mae", RMSEPerForecastDay),
         ]
         with pytest.raises(ValueError, match="'mae' is configured more than once"):
-            self._build_model(specs)
+            build_fake_data_model(metrics=specs)
 
     def test_fss_even_neighbourhood_size_raises(self) -> None:
         spec = metric_spec(
             "fss", FractionalSkillScorePerForecastDay, neighbourhood_size=4
         )
         with pytest.raises(InstantiationException, match="positive odd integer"):
-            self._build_model([spec])
+            build_fake_data_model(metrics=[spec])
 
 
 class TestBaseModelMetricAccumulation:
@@ -751,24 +618,10 @@ class TestBaseModelMetricAccumulation:
             assert torch.allclose(scores[name], expected)
 
 
-def build_fake_data_model() -> FakeDataModel:
-    """Build a minimal FakeDataModel."""
-    return FakeDataModel(
-        name="fake data",
-        input_spaces=[{"channels": 1, "name": "input", "shape": (2, 2)}],
-        n_forecast_steps=1,
-        n_history_steps=1,
-        output_space={"channels": 1, "name": "target", "shape": (2, 2)},
-        optimizer=DictConfig({}),
-        scheduler=DictConfig({}),
-        lr_scheduler=DictConfig({}),
-    )
-
-
 class TestBaseModelTrainingMetadata:
     """Tests that the training metadata is recorded, saved and restored."""
 
-    METADATA = Metadata(
+    METADATA: ClassVar[Metadata] = Metadata(
         n_history_steps=1,
         n_samples=100,
         training_end="2021-12-31",
@@ -780,16 +633,18 @@ class TestBaseModelTrainingMetadata:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         model = build_fake_data_model()
-        training_dataset = MagicMock()
-        training_dataset.inputs = [
-            MagicMock(variable_names=["ice_conc"]),
-        ]
-        training_dataset.inputs[0].name = "osisaf-north"
-        training_dataset.n_history_steps = 1
+        source = MagicMock(spec=SingleDataset, variable_names=["ice_conc"])
+        source.name = "osisaf-north"
+        training_dataset = MagicMock(
+            spec=CombinedDataset,
+            inputs=[source],
+            n_history_steps=1,
+            start_date=np.datetime64("1979-01-01T00:00"),
+            end_date=np.datetime64("2021-12-31T00:00"),
+        )
         training_dataset.__len__.return_value = 100
-        training_dataset.start_date = np.datetime64("1979-01-01T00:00")
-        training_dataset.end_date = np.datetime64("2021-12-31T00:00")
-        trainer = MagicMock(datamodule=MagicMock(training_dataset=training_dataset))
+        datamodule = MagicMock(spec=CommonDataModule, training_dataset=training_dataset)
+        trainer = MagicMock(spec=lightning.Trainer, datamodule=datamodule)
         monkeypatch.setattr(type(model), "trainer", trainer)
 
         model.on_fit_start()
@@ -800,7 +655,9 @@ class TestBaseModelTrainingMetadata:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         model = build_fake_data_model()
-        monkeypatch.setattr(type(model), "trainer", MagicMock(datamodule=None))
+        monkeypatch.setattr(
+            type(model), "trainer", MagicMock(spec=lightning.Trainer, datamodule=None)
+        )
 
         model.on_fit_start()
 
@@ -837,23 +694,30 @@ class TestBaseModelTrainingMetadata:
 class TestBaseModelLossConfig:
     """Tests that the loss function config is correctly picked up by BaseModel."""
 
+    @staticmethod
+    def _build_persistence(
+        input_space: DictConfig, output_space: DictConfig, **kwargs: Any
+    ) -> Persistence:
+        return Persistence(
+            target_variable_indices=[0],
+            hemisphere=Hemisphere.NORTH,
+            name="persistence",
+            input_spaces=[input_space],
+            n_forecast_steps=1,
+            n_history_steps=1,
+            output_space=output_space,
+            optimizer=DictConfig({}),
+            scheduler=DictConfig({}),
+            lr_scheduler=DictConfig({}),
+            metrics=[],
+            **kwargs,
+        )
+
     def test_missing_loss_raises(
         self, cfg_input_space: DictConfig, cfg_output_space: DictConfig
     ) -> None:
         with pytest.raises(TypeError, match=r"argument: 'loss'"):
-            Persistence(
-                target_variable_indices=[0],
-                hemisphere=Hemisphere.NORTH,
-                name="persistence",
-                input_spaces=[cfg_input_space],
-                n_forecast_steps=1,
-                n_history_steps=1,
-                output_space=cfg_output_space,
-                optimizer=DictConfig({}),
-                scheduler=DictConfig({}),
-                lr_scheduler=DictConfig({}),
-                metrics=[],
-            )
+            self._build_persistence(cfg_input_space, cfg_output_space)
 
     @pytest.mark.parametrize(
         ("loss_cfg", "loss_type"),
@@ -898,19 +762,8 @@ class TestBaseModelLossConfig:
         loss_cfg: DictConfig,
         loss_type: type[torch.nn.Module],
     ) -> None:
-        model = Persistence(
-            target_variable_indices=[0],
-            hemisphere=Hemisphere.NORTH,
-            name="persistence",
-            input_spaces=[cfg_input_space],
-            n_forecast_steps=1,
-            n_history_steps=1,
-            output_space=cfg_output_space,
-            optimizer=DictConfig({}),
-            scheduler=DictConfig({}),
-            lr_scheduler=DictConfig({}),
-            loss=loss_cfg,
-            metrics=[],
+        model = self._build_persistence(
+            cfg_input_space, cfg_output_space, loss=loss_cfg
         )
         assert isinstance(model.loss_fn, loss_type)
 
@@ -926,19 +779,8 @@ class TestBaseModelLossConfig:
             {"_target_": "torch.nn.HuberLoss", "delta": 0.5, "lead_time_exponent": 2.0}
         )
         OmegaConf.set_struct(loss_cfg, struct)
-        model = Persistence(
-            target_variable_indices=[0],
-            hemisphere=Hemisphere.NORTH,
-            name="persistence",
-            input_spaces=[cfg_input_space],
-            n_forecast_steps=1,
-            n_history_steps=1,
-            output_space=cfg_output_space,
-            optimizer=DictConfig({}),
-            scheduler=DictConfig({}),
-            lr_scheduler=DictConfig({}),
-            loss=loss_cfg,
-            metrics=[],
+        model = self._build_persistence(
+            cfg_input_space, cfg_output_space, loss=loss_cfg
         )
         assert isinstance(model.loss_fn, LeadTimeWeightedLoss)
         assert model.loss_fn.exponent == pytest.approx(2.0)
@@ -957,17 +799,4 @@ class TestBaseModelLossConfig:
             InstantiationException,
             match=r"Error locating target 'cryocast\.losses\.does_not_exist\.FakeLoss'",
         ):
-            Persistence(
-                target_variable_indices=[0],
-                hemisphere=Hemisphere.NORTH,
-                name="persistence",
-                input_spaces=[cfg_input_space],
-                n_forecast_steps=1,
-                n_history_steps=1,
-                output_space=cfg_output_space,
-                optimizer=DictConfig({}),
-                scheduler=DictConfig({}),
-                lr_scheduler=DictConfig({}),
-                loss=bad_loss,
-                metrics=[],
-            )
+            self._build_persistence(cfg_input_space, cfg_output_space, loss=bad_loss)

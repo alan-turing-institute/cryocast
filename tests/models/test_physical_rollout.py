@@ -199,6 +199,22 @@ def _zero_decoder_output(model: EncodeProcessDecode) -> None:
             last.bias.zero_()
 
 
+def _small_tendency(model: EncodeProcessDecode, scale: float = 1e-3) -> None:
+    """Give the zeroed tendency head a small non-zero weight.
+
+    This is the regime a trained residual model lives in: a small signed correction on
+    top of the previous state, well away from the [0, 1] clamp. At random init the
+    tendency is large enough to saturate the clamp everywhere, which is precisely why
+    the decoder's `zero_init_output` option exists.
+    """
+    generator = torch.Generator().manual_seed(99)
+    final = _final_conv(model)
+    with torch.no_grad():
+        final.weight.copy_(torch.randn(final.weight.shape, generator=generator) * scale)
+        if final.bias is not None:
+            final.bias.zero_()
+
+
 class TestDefaultsOff:
     """Neither option may change anything unless explicitly switched on."""
 
@@ -239,11 +255,7 @@ class TestResidualIsExactlyPersistence:
         model.eval()
         with torch.no_grad():
             prediction = model(inputs)
-        assert prediction.shape[1] == model.n_forecast_steps
-        for lead in range(model.n_forecast_steps):
-            assert torch.equal(prediction[:, lead], persistence), (
-                f"lead {lead + 1} is not exactly persistence"
-            )
+        assert torch.equal(prediction, persistence.unsqueeze(1).expand_as(prediction))
 
     def test_absolute_parameterisation_cannot_do_this(self) -> None:
         """Contrast: with a zeroed decoder the absolute path emits zeros, not the input.
@@ -277,22 +289,6 @@ class TestResidualIsExactlyPersistence:
         assert float(prediction.max()) <= 1.0
 
 
-def _small_tendency(model: EncodeProcessDecode, scale: float = 1e-3) -> None:
-    """Give the zeroed tendency head a small non-zero weight.
-
-    This is the regime a trained residual model lives in: a small signed correction on
-    top of the previous state, well away from the [0, 1] clamp. At random init the
-    tendency is large enough to saturate the clamp everywhere, which is precisely why
-    the decoder's `zero_init_output` option exists.
-    """
-    generator = torch.Generator().manual_seed(99)
-    final = _final_conv(model)
-    with torch.no_grad():
-        final.weight.copy_(torch.randn(final.weight.shape, generator=generator) * scale)
-        if final.bias is not None:
-            final.bias.zero_()
-
-
 class TestPhysicalRolloutAdvancesTheState:
     def test_successive_leads_differ(self) -> None:
         """A non-zero tendency must produce a moving trajectory, not one field."""
@@ -306,8 +302,8 @@ class TestPhysicalRolloutAdvancesTheState:
         with torch.no_grad():
             prediction = model(_inputs(model))
         assert float(prediction.max()) < 1.0, "clamp saturated; not a valid test regime"
-        for lead in range(1, model.n_forecast_steps):
-            assert not torch.equal(prediction[:, lead], prediction[:, lead - 1])
+        lead_changes = prediction[:, 1:] != prediction[:, :-1]
+        assert lead_changes.transpose(0, 1).flatten(1).any(dim=1).all()
 
     def test_later_leads_depend_on_the_previous_prediction(self) -> None:
         """Lead k+1 must be a function of the lead-k prediction, not of stale history.
@@ -385,9 +381,8 @@ class TestPhysicalRolloutAdvancesTheState:
             prediction = model(inputs)
         # zero tendency anchored on the target channels => persistence of those
         # channels at every lead
-        expected = inputs[TARGET_GROUP][:, -1, target_variable_indices]
-        for lead in range(model.n_forecast_steps):
-            assert torch.equal(prediction[:, lead], expected)
+        expected = inputs[TARGET_GROUP][:, -1:, target_variable_indices]
+        assert torch.equal(prediction, expected.expand_as(prediction))
 
 
 class TestNoFutureLeak:
@@ -459,12 +454,13 @@ class TestNoFutureLeak:
         [(None, False), (2.0, True)],
         ids=["no-relaxation", "relaxation"],
     )
-    @pytest.mark.parametrize("rollout_space", ["latent", "physical"])
+    @pytest.mark.parametrize("rollout_space", ["latent", "physical"], ids=str)
     def test_climatology_is_read_only_with_relaxation(
         self,
+        *,
         rollout_space: str,
         relaxation_tau: float | None,
-        reads_climatology: bool,  # noqa: FBT001
+        reads_climatology: bool,
     ) -> None:
         model = _build_model(
             rollout_space=rollout_space,
@@ -574,9 +570,10 @@ class TestAnchorSemantics:
     )
     def test_anchor_accumulation(
         self,
+        *,
         rollout_space: str,
         skip_anchor: str | None,
-        accumulates: bool,  # noqa: FBT001
+        accumulates: bool,
     ) -> None:
         """Moving vs static anchor under a constant tendency.
 
@@ -644,14 +641,18 @@ class TestTrainEvalParity:
         )
         return batch
 
-    def test_training_step_matches_forward_physical(self) -> None:
-        """Both the prediction and the loss come from the physical forward pass."""
-        model = _build_model(
-            rollout_space="physical",
-            finaliser=ADDITIVE_SKIP_FINALISER,
-        )
+    @pytest.mark.parametrize(
+        ("rollout_space", "finaliser"),
+        [("latent", None), ("physical", ADDITIVE_SKIP_FINALISER)],
+        ids=["latent", "physical"],
+    )
+    def test_training_step_matches_forward(
+        self, rollout_space: str, finaliser: dict[str, Any] | None
+    ) -> None:
+        """The prediction and the loss come from the same forward pass."""
+        model = _build_model(rollout_space=rollout_space, finaliser=finaliser)
         _small_tendency(model)
-        model.eval()  # kill dropout so the two passes are deterministic
+        model.eval()  # remove dropout so that the two passes are deterministic
         batch = self._batch(model)
         with torch.no_grad():
             out = model.training_step(dict(batch), 0)
@@ -659,16 +660,6 @@ class TestTrainEvalParity:
             expected_loss = model.loss(expected, batch["target"])
         assert torch.allclose(out.prediction, expected)
         assert torch.allclose(out.loss, expected_loss)
-
-    def test_latent_path_is_unchanged_by_the_routing(self) -> None:
-        """The default (latent) model still takes main's training_step path."""
-        model = _build_model(rollout_space="latent")
-        model.eval()
-        batch = self._batch(model)
-        with torch.no_grad():
-            out = model.training_step(dict(batch), 0)
-            expected = model(dict(batch))
-        assert torch.allclose(out.prediction, expected)
 
 
 class TestDecoderZeroInitOutput:
@@ -685,8 +676,7 @@ class TestDecoderZeroInitOutput:
         model.eval()
         with torch.no_grad():
             prediction = model(inputs)
-        for lead in range(model.n_forecast_steps):
-            assert torch.equal(prediction[:, lead], persistence)
+        assert torch.equal(prediction, persistence.unsqueeze(1).expand_as(prediction))
 
     def test_default_is_off(self) -> None:
         model = _build_model(
@@ -729,7 +719,7 @@ class TestClimatologyRelaxation:
         assert model.rollout_strategy.relaxation_tau is None
         assert model.finaliser.relaxation is None
 
-    @pytest.mark.parametrize("rollout_space", ["latent", "physical"])
+    @pytest.mark.parametrize("rollout_space", ["latent", "physical"], ids=str)
     def test_zero_tendency_is_damped_anomaly_persistence(
         self, rollout_space: str
     ) -> None:
@@ -738,19 +728,17 @@ class TestClimatologyRelaxation:
         model.eval()
         inputs = _inputs(model)
         climatology = 0.3
-        observation = inputs[TARGET_GROUP][:, -1]
+        observation = inputs[TARGET_GROUP][:, -1:]
         with torch.no_grad():
             prediction = model(
                 {**inputs, "climatology": _climatology(model, climatology)}
             )
-        for lead in range(model.n_forecast_steps):
-            decay = (1.0 - model.finaliser.relaxation.rate) ** (lead + 1)
-            expected = climatology + decay * (observation - climatology)
-            assert torch.allclose(prediction[:, lead], expected, atol=1e-6), (
-                f"lead {lead + 1} is not damped anomaly persistence"
-            )
+        leads = torch.arange(1, model.n_forecast_steps + 1).view(1, -1, 1, 1, 1)
+        decay = (1.0 - model.finaliser.relaxation.rate) ** leads
+        expected = climatology + decay * (observation - climatology)
+        assert torch.allclose(prediction, expected, atol=1e-6)
 
-    @pytest.mark.parametrize("rollout_space", ["latent", "physical"])
+    @pytest.mark.parametrize("rollout_space", ["latent", "physical"], ids=str)
     def test_masked_cells_stay_at_zero(
         self, tmp_path: Path, rollout_space: str
     ) -> None:
@@ -772,7 +760,7 @@ class TestClimatologyRelaxation:
         assert torch.count_nonzero(prediction[..., 0, :]) == 0
         assert torch.count_nonzero(prediction[..., 1:, :]) > 0
 
-    @pytest.mark.parametrize("rollout_space", ["latent", "physical"])
+    @pytest.mark.parametrize("rollout_space", ["latent", "physical"], ids=str)
     def test_output_stays_in_range(self, rollout_space: str) -> None:
         model = self._model(
             rollout_space, 1.0, zero_tendency=False, processor=VIT_PROCESSOR
@@ -794,7 +782,7 @@ class TestClimatologyRelaxation:
             model(_inputs(model))
 
     @pytest.mark.parametrize("training", [True, False], ids=["train", "eval"])
-    def test_relaxes_in_train_and_eval(self, training: bool) -> None:  # noqa: FBT001
+    def test_relaxes_in_train_and_eval(self, *, training: bool) -> None:
         model = self._model("physical", 2.0)
         model.train(training)
         inputs = _inputs(model)

@@ -48,18 +48,6 @@ class _ScaledEncoder(BaseEncoder):
         return self.scale * x
 
 
-class _InverseDecoder(BaseDecoder):
-    """Decoder that divides one channel of the combined latent by scale."""
-
-    def __init__(self, *, channel: int, scale: float, **kwargs: Any) -> None:
-        super().__init__(**kwargs)
-        self.channel = channel
-        self.scale = scale
-
-    def forward(self, x: TensorNCHW) -> TensorNCHW:
-        return x[:, self.channel : self.channel + 1] / self.scale
-
-
 class _OracleProcessor(BaseProcessor):
     """Processor that forecasts the future latent it is given, i.e. a perfect forecast."""
 
@@ -148,6 +136,38 @@ class _BatchNormDecoder(_ScaledDecoder):
         return self.norm(super().forward(x))
 
 
+def _cfg_model(
+    *,
+    encoders: DictConfig,
+    processor: DictConfig,
+    decoder: DictConfig,
+    input_space: DictConfig,
+    output_space: DictConfig,
+    **kwargs: Any,
+) -> EncodeProcessDecode:
+    """Build a model from the shared `cfg_*` configs. Keyword arguments override the defaults."""
+    defaults: dict[str, Any] = {
+        "name": "encode-process-decode",
+        "hemisphere": Hemisphere.NORTH,
+        "loss": DictConfig({"_target_": "torch.nn.MSELoss"}),
+        "metrics": [],
+        "n_forecast_steps": 1,
+        "n_history_steps": 1,
+        "optimizer": DictConfig({}),
+        "scheduler": DictConfig({}),
+        "lr_scheduler": DictConfig({}),
+        "target_variable_indices": [0],
+    }
+    return EncodeProcessDecode(
+        encoders=encoders,
+        processor=processor,
+        decoder=decoder,
+        input_spaces=[input_space],
+        output_space=output_space,
+        **(defaults | kwargs),
+    )
+
+
 def _oracle_model(
     *,
     cfg_loss: DictConfig,
@@ -212,55 +232,13 @@ def _training_step(
 ) -> tuple[ModelStepOutput, dict[str, torch.Tensor]]:
     """Run a training step and return the output and the logged values."""
     with pytest.MonkeyPatch.context() as mp:
-        mock_log = MagicMock()
+        mock_log = MagicMock(spec=model.log)
         mp.setattr(model, "log", mock_log)
         result = model.training_step(batch, 0)
     return result, {c.args[0]: c.args[1] for c in mock_log.call_args_list}
 
 
 class TestEncodeProcessDecode:
-    @pytest.mark.parametrize(
-        "test_n_forecast_steps", [1, 2, 5], ids=["forecast1", "forecast2", "forecast5"]
-    )
-    @pytest.mark.parametrize(
-        "test_n_history_steps", [1, 2, 5], ids=["history1", "history2", "history5"]
-    )
-    def test_init(
-        self,
-        cfg_decoder: DictConfig,
-        cfg_encoders: DictConfig,
-        cfg_processor: DictConfig,
-        cfg_input_space: DictConfig,
-        cfg_output_space: DictConfig,
-        cfg_loss: DictConfig,
-        cfg_metrics: list[dict[str, Any]],
-        test_n_forecast_steps: int,
-        test_n_history_steps: int,
-    ) -> None:
-        model = EncodeProcessDecode(
-            name="encode-null-decode",
-            encoders=cfg_encoders,
-            processor=cfg_processor,
-            decoder=cfg_decoder,
-            hemisphere="north",
-            input_spaces=[cfg_input_space],
-            n_forecast_steps=test_n_forecast_steps,
-            n_history_steps=test_n_history_steps,
-            output_space=cfg_output_space,
-            optimizer=DictConfig({}),
-            scheduler=DictConfig({}),
-            lr_scheduler=DictConfig({}),
-            loss=cfg_loss,
-            metrics=cfg_metrics,
-            target_variable_indices=[0],
-        )
-
-        assert model.name == "encode-null-decode"
-        assert model.input_spaces == [DataSpace.from_dict(cfg_input_space)]
-        assert model.n_forecast_steps == test_n_forecast_steps
-        assert model.n_history_steps == test_n_history_steps
-        assert model.output_space == DataSpace.from_dict(cfg_output_space)
-
     @pytest.mark.parametrize(
         (
             "test_computes_loss_in_latent_space",
@@ -293,22 +271,14 @@ class TestEncodeProcessDecode:
             }
         )
         with caplog.at_level(logging.WARNING):
-            model = EncodeProcessDecode(
-                name="encode-null-decode",
+            model = _cfg_model(
                 encoders=cfg_encoders,
                 processor=cfg_processor,
                 decoder=cfg_decoder,
-                hemisphere="north",
-                input_spaces=[cfg_input_space],
+                input_space=cfg_input_space,
+                output_space=cfg_output_space,
                 loss=cfg_loss,
                 metrics=cfg_metrics,
-                n_forecast_steps=1,
-                n_history_steps=1,
-                output_space=cfg_output_space,
-                optimizer=DictConfig({}),
-                scheduler=DictConfig({}),
-                lr_scheduler=DictConfig({}),
-                target_variable_indices=[0],
                 loss_weights={"reconstruction": 1.0},
             )
         assert isinstance(model.objective, expected_objective)
@@ -346,22 +316,14 @@ class TestEncodeProcessDecode:
                 "loss": loss,
             }
         )
-        model = EncodeProcessDecode(
-            name="diffusion-latent-loss",
+        model = _cfg_model(
             encoders=cfg_encoders,
             processor=processor,
             decoder=cfg_decoder,
-            hemisphere="north",
-            input_spaces=[cfg_input_space],
+            input_space=cfg_input_space,
+            output_space=output_space,
             loss=loss,
             metrics=cfg_metrics,
-            n_forecast_steps=1,
-            n_history_steps=1,
-            output_space=output_space,
-            optimizer=DictConfig({}),
-            scheduler=DictConfig({}),
-            lr_scheduler=DictConfig({}),
-            target_variable_indices=[0],
         )
         assert isinstance(model.processor.loss_fn, LeadTimeWeightedLoss)
         assert model.needs_future_inputs
@@ -388,38 +350,35 @@ class TestEncodeProcessDecode:
         test_n_forecast_steps: int,
         test_n_history_steps: int,
     ) -> None:
-        model = EncodeProcessDecode(
-            name="encode-null-decode",
+        model = _cfg_model(
             encoders=cfg_encoders,
             processor=cfg_processor,
             decoder=cfg_decoder,
-            hemisphere="north",
-            input_spaces=[cfg_input_space],
+            input_space=cfg_input_space,
+            output_space=cfg_output_space,
             loss=cfg_loss,
             metrics=cfg_metrics,
             n_forecast_steps=test_n_forecast_steps,
             n_history_steps=test_n_history_steps,
-            output_space=cfg_output_space,
-            optimizer=DictConfig({}),
-            scheduler=DictConfig({}),
-            lr_scheduler=DictConfig({}),
-            target_variable_indices=[0],
         )
+        assert model.input_spaces == [DataSpace.from_dict(cfg_input_space)]
+        assert model.output_space == DataSpace.from_dict(cfg_output_space)
+        assert model.n_forecast_steps == test_n_forecast_steps
+        assert model.n_history_steps == test_n_history_steps
+
         result: torch.Tensor = model(
             {
                 cfg_input_space["name"]: torch.randn(
                     test_batch_size,
                     test_n_history_steps,
                     cfg_input_space["channels"],
-                    cfg_input_space["shape"][0],
-                    cfg_input_space["shape"][1],
+                    *cfg_input_space["shape"],
                 ),
                 cfg_output_space["name"]: torch.rand(
                     test_batch_size,
                     test_n_history_steps,
                     cfg_output_space["channels"],
-                    cfg_output_space["shape"][0],
-                    cfg_output_space["shape"][1],
+                    *cfg_output_space["shape"],
                 ),
             }
         )
@@ -442,24 +401,18 @@ class TestEncodeProcessDecode:
     ) -> None:
         """The decoded-loss path weights each lead time of the decoded prediction."""
         batch_size, n_forecast_steps, n_history_steps = 2, 3, 2
-        model = EncodeProcessDecode(
-            name="encode-null-decode",
+        model = _cfg_model(
             encoders=cfg_encoders,
             processor=cfg_processor,
             decoder=cfg_decoder,
-            hemisphere="north",
-            input_spaces=[cfg_input_space],
+            input_space=cfg_input_space,
+            output_space=cfg_output_space,
             loss=OmegaConf.create(
                 {"_target_": "torch.nn.MSELoss", "lead_time_exponent": 1.0}
             ),
             metrics=cfg_metrics,
             n_forecast_steps=n_forecast_steps,
             n_history_steps=n_history_steps,
-            output_space=cfg_output_space,
-            optimizer=DictConfig({}),
-            scheduler=DictConfig({}),
-            lr_scheduler=DictConfig({}),
-            target_variable_indices=[0],
         )
         assert isinstance(model.loss_fn, LeadTimeWeightedLoss)
         generator = torch.Generator().manual_seed(0)
@@ -526,21 +479,16 @@ class TestEncodeProcessDecode:
                 "computes_loss_in_latent_space": True,
             }
         )
-        model = EncodeProcessDecode(
-            name="latent-loss",
+        model = _cfg_model(
             encoders=cfg_encoders,
             processor=processor,
             decoder=cfg_decoder,
-            hemisphere="north",
-            input_spaces=[cfg_input_space],
+            input_space=cfg_input_space,
+            output_space=output_space,
             loss=cfg_loss,
             metrics=cfg_metrics,
             n_forecast_steps=2,
             n_history_steps=2,
-            output_space=output_space,
-            optimizer=DictConfig({}),
-            scheduler=DictConfig({}),
-            lr_scheduler=DictConfig({}),
             target_variable_indices=[2],
         )
         model.eval()
@@ -600,7 +548,7 @@ class TestEncodeProcessDecode:
                 {"_target_": f"{__name__}.{_OracleProcessor.__name__}"}
             ),
             # Combined latent is [era5, sic_0, sic_1]: the target variable is channel 2
-            decoder=_InverseDecoder(
+            decoder=_ScaledDecoder(
                 channel=2,
                 scale=1.0,
                 data_space_in=DataSpace(channels=3, name="combined", shape=shape),
@@ -771,22 +719,13 @@ class TestEncodeProcessDecode:
         tmp_path: Path,
     ) -> None:
         """Checkpoints contain only types that torch can load with weights_only."""
-        model = EncodeProcessDecode(
-            name="weights-only",
+        model = _cfg_model(
             encoders=cfg_encoders,
             processor=cfg_processor,
             decoder=cfg_decoder,
-            hemisphere=Hemisphere.NORTH,
-            input_spaces=[cfg_input_space],
-            loss=DictConfig({"_target_": "torch.nn.MSELoss"}),
-            metrics=[],
-            n_forecast_steps=1,
-            n_history_steps=1,
+            input_space=cfg_input_space,
             output_space=cfg_output_space,
             optimizer=DictConfig({"_target_": "torch.optim.Adam", "lr": 1e-3}),
-            scheduler=DictConfig({}),
-            lr_scheduler=DictConfig({}),
-            target_variable_indices=[0],
         )
         samples: list[dict[str, torch.Tensor]] = [
             {
@@ -835,22 +774,12 @@ class TestEncodeProcessDecode:
         cfg_processor: DictConfig,
     ) -> None:
         """Checkpoints saved with the removed target encoder still load strictly."""
-        model = EncodeProcessDecode(
-            name="legacy-target-encoder",
+        model = _cfg_model(
             encoders=cfg_encoders,
             processor=cfg_processor,
             decoder=cfg_decoder,
-            hemisphere=Hemisphere.NORTH,
-            input_spaces=[cfg_input_space],
-            loss=DictConfig({"_target_": "torch.nn.MSELoss"}),
-            metrics=[],
-            n_forecast_steps=1,
-            n_history_steps=1,
+            input_space=cfg_input_space,
             output_space=cfg_output_space,
-            optimizer=DictConfig({}),
-            scheduler=DictConfig({}),
-            lr_scheduler=DictConfig({}),
-            target_variable_indices=[0],
         )
         state_dict = model.state_dict()
         legacy_state_dict = {
@@ -953,43 +882,7 @@ class TestPredictionLoss:
         torch.testing.assert_close(result.loss, 0.5 * reconstruction_loss)
         assert "train_prediction_loss" not in logged
 
-    def test_mask_selects_samples(
-        self, cfg_loss: DictConfig, cfg_metrics: list[dict[str, Any]]
-    ) -> None:
-        model = self._model(
-            cfg_loss, cfg_metrics, {"reconstruction": 0.0, "prediction": 1.0}
-        )
-        processor = model.processor
-        assert isinstance(processor, _PredictionProcessor)
-        processor.sample_mask = torch.tensor([True, False])
-        batch = _oracle_batch()
-        expected = model.loss(2.0 * batch["sic"][:1, -1:, 1:2], batch["target"][:1, :1])
-
-        result, _ = _training_step(model, batch)
-
-        torch.testing.assert_close(result.loss, expected)
-
     def test_empty_mask_gives_zero_not_nan(
-        self, cfg_loss: DictConfig, cfg_metrics: list[dict[str, Any]]
-    ) -> None:
-        model = self._model(
-            cfg_loss, cfg_metrics, {"reconstruction": 0.0, "prediction": 1.0}
-        )
-        processor = model.processor
-        assert isinstance(processor, _PredictionProcessor)
-        processor.sample_mask = torch.tensor([False, False])
-
-        result, logged = _training_step(model, _oracle_batch())
-        result.loss.backward()
-
-        assert logged["train_prediction_loss"].item() == 0.0
-        assert result.loss.item() == 0.0
-        decoder = model.decoder
-        assert isinstance(decoder, _ScaledDecoder)
-        assert decoder.scale.grad is not None
-        assert decoder.scale.grad.item() == 0.0
-
-    def test_empty_mask_ignores_non_finite_decoded_values(
         self, cfg_loss: DictConfig, cfg_metrics: list[dict[str, Any]]
     ) -> None:
         """An empty mask gives 0, also if decoding the prediction would give inf."""
@@ -1002,20 +895,28 @@ class TestPredictionLoss:
         batch = _oracle_batch()
         batch["sic"][:, -1] = torch.inf
 
-        _, logged = _training_step(model, batch)
+        result, logged = _training_step(model, batch)
+        result.loss.backward()
 
         assert logged["train_prediction_loss"].item() == 0.0
+        assert result.loss.item() == 0.0
+        decoder = model.decoder
+        assert isinstance(decoder, _ScaledDecoder)
+        assert decoder.scale.grad is not None
+        assert decoder.scale.grad.item() == 0.0
 
-    def test_decodes_only_masked_samples(
+    def test_mask_selects_samples(
         self, cfg_loss: DictConfig, cfg_metrics: list[dict[str, Any]]
     ) -> None:
-        """The prediction loss decodes only the samples in the mask."""
+        """The prediction loss decodes and compares only the samples in the mask."""
         model = self._model(
             cfg_loss, cfg_metrics, {"reconstruction": 0.0, "prediction": 1.0}
         )
         processor = model.processor
         assert isinstance(processor, _PredictionProcessor)
         processor.sample_mask = torch.tensor([True, False])
+        batch = _oracle_batch()
+        expected = model.loss(2.0 * batch["sic"][:1, -1:, 1:2], batch["target"][:1, :1])
         decoded_shapes: list[tuple[bool, torch.Size]] = []
         rollout = model.decoder.rollout
 
@@ -1025,7 +926,9 @@ class TestPredictionLoss:
 
         with pytest.MonkeyPatch.context() as mp:
             mp.setattr(model.decoder, "rollout", spy)
-            _training_step(model, _oracle_batch())
+            result, _ = _training_step(model, batch)
+
+        torch.testing.assert_close(result.loss, expected)
 
         # With gradients: one masked sample. Without gradients: the metrics decode.
         assert decoded_shapes == [
@@ -1388,24 +1291,17 @@ class TestSkipAnchor:
         expected: SkipAnchorType,
     ) -> None:
         """Checkpoints saved before `skip_anchor` and `relaxation_tau` existed still load."""
-        model = EncodeProcessDecode(
-            name="old-hparams",
+        model = _cfg_model(
             encoders=cfg_encoders,
             processor=cfg_processor,
             decoder=cfg_decoder,
-            hemisphere=Hemisphere.NORTH,
-            input_spaces=[cfg_input_space],
-            loss=DictConfig({"_target_": "torch.nn.MSELoss"}),
-            metrics=[],
-            n_forecast_steps=1,
-            n_history_steps=1,
+            input_space=cfg_input_space,
             # A physical rollout needs the prediction target to be a model input
-            output_space={**cfg_output_space, "name": cfg_input_space["name"]},
+            output_space=DictConfig(
+                {**cfg_output_space, "name": cfg_input_space["name"]}
+            ),
             optimizer=DictConfig({"_target_": "torch.optim.Adam", "lr": 1e-3}),
-            scheduler=DictConfig({}),
-            lr_scheduler=DictConfig({}),
             rollout_space=rollout_space,
-            target_variable_indices=[0],
         )
         # Leave out the keys, as in a checkpoint saved before the options existed
         new_keys = {"skip_anchor", "relaxation_tau"}

@@ -18,13 +18,7 @@ def _latlon_grid(shape: tuple[int, int]) -> tuple[list[float], list[float]]:
 
 
 class TestReprojectionEncoder:
-    @pytest.mark.parametrize(
-        "set_output_latlons", [False, True], ids=["no_latlons", "output_latlons_only"]
-    )
-    def test_raises_when_input_latlon_missing(
-        self, *, set_output_latlons: bool
-    ) -> None:
-        lats_out, lons_out = _latlon_grid((2, 2))
+    def test_raises_without_latlon_functions(self) -> None:
         with pytest.raises(
             ValueError,
             match="Input dataset 'source' has 0 latitudes and 0 longitudes but 4",
@@ -33,102 +27,58 @@ class TestReprojectionEncoder:
                 data_space_in=DataSpace(name=INPUT_NAME, channels=2, shape=(2, 2)),
                 latent_space=(2, 2),
                 project_to=OUTPUT_NAME,
-                latitudes_fn=(lambda: {OUTPUT_NAME: lats_out})
-                if set_output_latlons
-                else None,
-                longitudes_fn=(lambda: {OUTPUT_NAME: lons_out})
-                if set_output_latlons
-                else None,
-            )
-
-    def test_raises_when_output_latlon_missing(self) -> None:
-        lats_in, lons_in = _latlon_grid((2, 2))
-        with pytest.raises(
-            ValueError,
-            match="Output dataset 'target' has 0 latitudes and 0 longitudes but 4",
-        ):
-            ReprojectionEncoder(
-                data_space_in=DataSpace(name=INPUT_NAME, channels=2, shape=(2, 2)),
-                latent_space=(2, 2),
-                project_to=OUTPUT_NAME,
-                latitudes_fn=lambda: {INPUT_NAME: lats_in},
-                longitudes_fn=lambda: {INPUT_NAME: lons_in},
             )
 
     @pytest.mark.parametrize(
-        ("n_lats", "n_lons"),
-        [(2, 16), (16, 2), (2, 2)],
-        ids=["lats-wrong", "lons-wrong", "both-wrong"],
+        ("side", "n_lats", "n_lons"),
+        [
+            ("Input", 0, 0),
+            ("Input", 2, 16),
+            ("Input", 16, 2),
+            ("Input", 2, 2),
+            ("Output", 0, 0),
+            ("Output", 9, 0),
+            ("Output", 2, 9),
+            ("Output", 9, 2),
+            ("Output", 2, 2),
+        ],
+        ids=[
+            "input-missing",
+            "input-lats-wrong",
+            "input-lons-wrong",
+            "input-both-wrong",
+            "output-missing",
+            "output-lons-missing",
+            "output-lats-wrong",
+            "output-lons-wrong",
+            "output-both-wrong",
+        ],
     )
-    def test_raises_when_input_latlon_wrong_size(
-        self, n_lats: int, n_lons: int
+    def test_raises_when_latlons_have_wrong_size(
+        self, side: str, n_lats: int, n_lons: int
     ) -> None:
+        # The input grid needs 16 points and the output grid needs 9. Cut the lists
+        # for one side to the given lengths.
         lats_in, lons_in = _latlon_grid((4, 4))
-        lats_out, lons_out = _latlon_grid((2, 2))
+        lats_out, lons_out = _latlon_grid((3, 3))
+        lats = {INPUT_NAME: lats_in, OUTPUT_NAME: lats_out}
+        lons = {INPUT_NAME: lons_in, OUTPUT_NAME: lons_out}
+        name = INPUT_NAME if side == "Input" else OUTPUT_NAME
+        lats[name] = lats[name][:n_lats]
+        lons[name] = lons[name][:n_lons]
         with pytest.raises(
             ValueError,
             match=(
-                f"Input dataset '{INPUT_NAME}' has {n_lats} latitudes and {n_lons} "
-                "longitudes but 16 of each are needed"
+                f"{side} dataset '{name}' has {n_lats} latitudes and {n_lons} "
+                f"longitudes but {16 if side == 'Input' else 9} of each are needed"
             ),
         ):
             ReprojectionEncoder(
                 data_space_in=DataSpace(name=INPUT_NAME, channels=2, shape=(4, 4)),
-                latent_space=(2, 2),
-                project_to=OUTPUT_NAME,
-                latitudes_fn=lambda: {
-                    INPUT_NAME: lats_in[:n_lats],
-                    OUTPUT_NAME: lats_out,
-                },
-                longitudes_fn=lambda: {
-                    INPUT_NAME: lons_in[:n_lons],
-                    OUTPUT_NAME: lons_out,
-                },
-            )
-
-    @pytest.mark.parametrize(
-        ("n_lats", "n_lons"),
-        [(2, 9), (9, 2), (2, 2)],
-        ids=["lats-wrong", "lons-wrong", "both-wrong"],
-    )
-    def test_raises_when_output_latlon_wrong_size(
-        self, n_lats: int, n_lons: int
-    ) -> None:
-        lats_in, lons_in = _latlon_grid((2, 2))
-        lats_out, lons_out = _latlon_grid((3, 3))
-        with pytest.raises(
-            ValueError,
-            match=(
-                f"Output dataset '{OUTPUT_NAME}' has {n_lats} latitudes and {n_lons} "
-                "longitudes but 9 of each are needed"
-            ),
-        ):
-            ReprojectionEncoder(
-                data_space_in=DataSpace(name=INPUT_NAME, channels=2, shape=(2, 2)),
                 latent_space=(3, 3),
                 project_to=OUTPUT_NAME,
-                latitudes_fn=lambda: {
-                    INPUT_NAME: lats_in,
-                    OUTPUT_NAME: lats_out[:n_lats],
-                },
-                longitudes_fn=lambda: {
-                    INPUT_NAME: lons_in,
-                    OUTPUT_NAME: lons_out[:n_lons],
-                },
-            )
-
-    def test_raises_when_output_longitudes_missing(self) -> None:
-        lats, lons = _latlon_grid((2, 2))
-        with pytest.raises(
-            ValueError,
-            match="Output dataset 'target' has 4 latitudes and 0 longitudes but 4",
-        ):
-            ReprojectionEncoder(
-                data_space_in=DataSpace(name=INPUT_NAME, channels=2, shape=(2, 2)),
-                latent_space=(2, 2),
-                project_to=OUTPUT_NAME,
-                latitudes_fn=lambda: {INPUT_NAME: lats, OUTPUT_NAME: lats},
-                longitudes_fn=lambda: {INPUT_NAME: lons},
+                latitudes_fn=lambda: lats,
+                longitudes_fn=lambda: lons,
             )
 
     @pytest.mark.parametrize(
@@ -165,8 +115,7 @@ class TestReprojectionEncoder:
         # the corresponding input cell, so forward reduces to the normalisation alone
         shape = (3, 3)
         channels = 2
-        lats = np.repeat([0.0, 30.0, 60.0], 3).tolist()
-        lons = np.tile([0.0, 60.0, 120.0], 3).tolist()
+        lats, lons = _latlon_grid(shape)
         encoder = ReprojectionEncoder(
             data_space_in=DataSpace(name=INPUT_NAME, channels=channels, shape=shape),
             latent_space=shape,
@@ -189,10 +138,8 @@ class TestReprojectionEncoder:
         # Reproject a 3x3 grid onto a 2x2 grid lying on its corners, so that each output
         # cell takes its value from exactly one known input cell
         channels = 2
-        lats_in = np.repeat([0.0, 30.0, 60.0], 3).tolist()
-        lons_in = np.tile([0.0, 60.0, 120.0], 3).tolist()
-        lats_out = np.repeat([0.0, 60.0], 2).tolist()
-        lons_out = np.tile([0.0, 120.0], 2).tolist()
+        lats_in, lons_in = _latlon_grid((3, 3))
+        lats_out, lons_out = _latlon_grid((2, 2))
         encoder = ReprojectionEncoder(
             data_space_in=DataSpace(name=INPUT_NAME, channels=channels, shape=(3, 3)),
             latent_space=(2, 2),

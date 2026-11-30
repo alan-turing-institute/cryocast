@@ -179,7 +179,7 @@ class TestEncoderStage:
         assert not encoder.frozen
         assert all(p.requires_grad for p in encoder.parameters())
 
-    # Parametrizing `cfg_loss` overrides the shared fixture of that name, which the
+    # Parametrising `cfg_loss` overrides the shared fixture of that name, which the
     # `encoder_stage` fixture consumes even though this test does not request it. The
     # warning is logged while that fixture builds the stage, so it is read from the
     # "setup" phase records: if the stage is ever built in the test body instead,

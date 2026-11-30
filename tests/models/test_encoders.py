@@ -1,3 +1,6 @@
+import re
+from contextlib import AbstractContextManager, nullcontext
+
 import pytest
 import torch
 
@@ -163,22 +166,17 @@ class TestPiecewiseEncoder:
             latent_space=test_latent_hw,
         )
 
-        # Encode an input of ones
-        input_ntchw = torch.ones((1, 1, *input_space.chw))
-        latent_ntchw = encoder.rollout(input_ntchw)
+        latent_ntchw = encoder.rollout(torch.ones((1, 1, *input_space.chw)))
 
-        # Assert that the output only contains 0s and 1s, and that there are some of each
+        # The output holds only 0s and 1s, with some of each
         assert torch.all(torch.isin(latent_ntchw, torch.tensor([0, 1])))
-        assert torch.count_nonzero(1 - latent_ntchw) > 0  # count 0s
-        assert torch.count_nonzero(latent_ntchw) > 0  # count 1s
+        assert torch.count_nonzero(1 - latent_ntchw) > 0
+        assert torch.count_nonzero(latent_ntchw) > 0
 
     @pytest.mark.parametrize(
-        "test_patches",
+        ("patch_shape", "expected_patches"),
         [
-            (
-                (2, 2),
-                [(1, 2, 6, 7), (2, 3, 7, 8), (7, 8, 12, 13)],
-            ),
+            ((2, 2), [(1, 2, 6, 7), (2, 3, 7, 8), (7, 8, 12, 13)]),
             (
                 (3, 3),
                 [(1, 2, 3, 6, 7, 8, 11, 12, 13), (7, 8, 9, 12, 13, 14, 17, 18, 19)],
@@ -187,36 +185,26 @@ class TestPiecewiseEncoder:
         ids=["patch2x2", "patch3x3"],
     )
     def test_patches_are_extracted(
-        self, test_patches: tuple[tuple[int, int], list[tuple[int, int, int, int]]]
+        self,
+        patch_shape: tuple[int, int],
+        expected_patches: list[tuple[int, ...]],
     ) -> None:
-        # Input is a 5x5 grid of values from 1 to 25
-        input_ntchw = (
-            torch.tensor(range(1, 26)).reshape(1, 1, 1, 5, 5).to(dtype=torch.float)
-        )
-        input_space = DataSpace(
-            name="input", channels=input_ntchw.shape[2], shape=input_ntchw.shape[3:]
-        )
-        patch_shape: tuple[int, int] = test_patches[0]
+        # The input is a 5x5 grid of the values 1 to 25
+        input_ntchw = torch.arange(1, 26, dtype=torch.float).reshape(1, 1, 1, 5, 5)
         encoder = PiecewiseEncoder(
             conv_subblocks_initial=0,
             conv_subblocks_final=0,
-            data_space_in=input_space,
+            data_space_in=DataSpace(name="input", channels=1, shape=(5, 5)),
             latent_space=patch_shape,
         )
-        latent_ntchw = encoder.rollout(input_ntchw)
-
-        # Extract the p x p patches from the latent space and check that they match the expected patches
-        latent_ntchw_patches = [
-            latent_ntchw[0, 0, idx] for idx in range(latent_ntchw.shape[2])
-        ]
-        for expected_values in test_patches[1]:
-            expected_patch = (
-                torch.tensor(expected_values).reshape(patch_shape).to(dtype=torch.float)
+        # Each latent channel is one p x p patch of the input
+        latent_patches = encoder.rollout(input_ntchw)[0, 0]
+        for expected_values in expected_patches:
+            expected_patch = torch.tensor(expected_values, dtype=torch.float).reshape(
+                patch_shape
             )
-            # One of the latent patches should be the expected patch
             assert any(
-                torch.allclose(expected_patch, latent_ntchw_patch)
-                for latent_ntchw_patch in latent_ntchw_patches
+                torch.allclose(expected_patch, patch) for patch in latent_patches
             )
 
 
@@ -242,31 +230,38 @@ class TestVerifyOutputChannels:
         encoder = self._make_encoder(
             declared_channels=5, actual_channels=3, name="my-dataset"
         )
-        with pytest.raises(ValueError, match="declared 5") as excinfo:
+        with pytest.raises(
+            ValueError,
+            match=re.escape(
+                "NaiveLinearEncoder ('my-dataset') declared 5 output channel(s) but "
+                "forward() actually produced 3"
+            ),
+        ):
             encoder.verify_output_channels()
-        assert "declared 5 output channel(s) but forward() actually produced 3" in str(
-            excinfo.value
-        )
-        assert "NaiveLinearEncoder ('my-dataset')" in str(excinfo.value)
 
     @pytest.mark.parametrize(
         "initial_training_mode", [True, False], ids=["train", "eval"]
     )
-    def test_restores_training_mode(self, *, initial_training_mode: bool) -> None:
-        encoder = self._make_encoder(declared_channels=5, actual_channels=5)
-        encoder.train(initial_training_mode)
-        encoder.verify_output_channels()
-        assert encoder.training is initial_training_mode
-
     @pytest.mark.parametrize(
-        "initial_training_mode", [True, False], ids=["train", "eval"]
+        ("actual_channels", "expectation"),
+        [
+            (5, nullcontext()),
+            (3, pytest.raises(ValueError, match="declared 5")),
+        ],
+        ids=["passes", "raises"],
     )
-    def test_restores_training_mode_even_when_it_raises(
-        self, *, initial_training_mode: bool
+    def test_restores_training_mode(
+        self,
+        *,
+        initial_training_mode: bool,
+        actual_channels: int,
+        expectation: AbstractContextManager[object],
     ) -> None:
-        encoder = self._make_encoder(declared_channels=5, actual_channels=3)
+        encoder = self._make_encoder(
+            declared_channels=5, actual_channels=actual_channels
+        )
         encoder.train(initial_training_mode)
-        with pytest.raises(ValueError, match="declared 5"):
+        with expectation:
             encoder.verify_output_channels()
         assert encoder.training is initial_training_mode
 

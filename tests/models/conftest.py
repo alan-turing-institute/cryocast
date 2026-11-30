@@ -14,7 +14,7 @@ def cfg_decoder() -> DictConfig:
 
 @pytest.fixture
 def cfg_encoders() -> DictConfig:
-    """Test configuration for an encoder."""
+    """Test configuration for the encoders and their latent space."""
     return DictConfig(
         {
             "latent_space": (64, 64),

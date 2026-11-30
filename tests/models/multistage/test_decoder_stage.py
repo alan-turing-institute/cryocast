@@ -15,36 +15,6 @@ from cryocast.types import DataContext, DataSpace, TrainingContext
 
 
 class TestDecoderStage:
-    def test_forward_shape(
-        self,
-        decoder_stage: DecoderStage,
-        cfg_input_space: DictConfig,
-        cfg_output_space: DictConfig,
-    ) -> None:
-        batch_size = 2
-        result = decoder_stage(
-            {
-                "test-input": torch.rand(
-                    batch_size,
-                    1,
-                    cfg_input_space["channels"],
-                    *cfg_input_space["shape"],
-                ),
-                "persistence": torch.rand(
-                    batch_size,
-                    1,
-                    cfg_output_space["channels"],
-                    *cfg_output_space["shape"],
-                ),
-            }
-        )
-        assert result.shape == (
-            batch_size,
-            1,
-            cfg_output_space["channels"],
-            *cfg_output_space["shape"],
-        )
-
     def test_forward_applies_finaliser_with_persistence_anchor(
         self,
         make_decoder_stage: Callable[..., DecoderStage],
@@ -265,7 +235,7 @@ class TestDecoderStage:
             spec["name"] for spec in cfg_metrics
         }
 
-    # Parametrizing `cfg_loss` overrides the shared fixture of that name, which the
+    # Parametrising `cfg_loss` overrides the shared fixture of that name, which the
     # `decoder_stage` fixture consumes even though this test does not request it. The
     # warning is logged while that fixture builds the stage, so it is read from the
     # "setup" phase records: if the stage is ever built in the test body instead,

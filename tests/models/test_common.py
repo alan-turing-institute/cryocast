@@ -23,7 +23,7 @@ from cryocast.models.common.gated_attention import GatedAttention, GatedAttentio
 from cryocast.types import RangeRestriction
 
 
-class TestChannelAdapt:
+class TestChannelAdaptor:
     def test_identity_when_equal(self) -> None:
         x = torch.randn(2, 5, 3, 3)
         assert torch.equal(ChannelAdaptor(5, 5)(x), x)
@@ -327,9 +327,12 @@ class TestResBlock:
         assert x.grad is not None
         assert torch.isfinite(x.grad).all()
         assert not torch.equal(x.grad, torch.zeros_like(x.grad))
-        for name, param in block.named_parameters():
-            assert param.grad is not None, f"{name} did not receive a gradient"
-            assert torch.isfinite(param.grad).all(), f"{name} has a non-finite gradient"
+        bad_gradients = [
+            name
+            for name, param in block.named_parameters()
+            if param.grad is None or not torch.isfinite(param.grad).all()
+        ]
+        assert not bad_gradients
 
 
 class TestResidualResample:

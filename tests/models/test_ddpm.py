@@ -77,7 +77,9 @@ class TestDDPM:
 
         assert conditioning.shape == (2, model.cond_channels, 16, 16)
 
-    @pytest.mark.parametrize("use_autoregressive", [True, False])
+    @pytest.mark.parametrize(
+        "use_autoregressive", [True, False], ids=["autoregressive", "parallel"]
+    )
     def test_training_step_shapes(
         self,
         cfg_loss: DictConfig,
@@ -99,7 +101,9 @@ class TestDDPM:
         assert result.target.shape == result.prediction.shape
         assert result.loss.ndim == 0
 
-    @pytest.mark.parametrize("use_autoregressive", [True, False])
+    @pytest.mark.parametrize(
+        "use_autoregressive", [True, False], ids=["autoregressive", "parallel"]
+    )
     def test_training_supports_lead_time_weighted_loss(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -143,7 +147,7 @@ class TestDDPM:
         assert torch.isfinite(result.loss)
 
     @pytest.mark.parametrize(
-        ("test_use_autoregressive", "test_lead_time_exponent", "expect_warning"),
+        ("use_autoregressive", "lead_time_exponent", "expect_warning"),
         [(True, 2.0, True), (False, 2.0, False), (True, None, False)],
         ids=["autoregressive-weighted", "direct-weighted", "autoregressive-unweighted"],
     )
@@ -151,8 +155,8 @@ class TestDDPM:
         self,
         caplog: pytest.LogCaptureFixture,
         *,
-        test_use_autoregressive: bool,
-        test_lead_time_exponent: float | None,
+        use_autoregressive: bool,
+        lead_time_exponent: float | None,
         expect_warning: bool,
     ) -> None:
         with caplog.at_level(logging.WARNING, logger="cryocast.losses"):
@@ -160,10 +164,10 @@ class TestDDPM:
                 OmegaConf.create(
                     {
                         "_target_": "torch.nn.MSELoss",
-                        "lead_time_exponent": test_lead_time_exponent,
+                        "lead_time_exponent": lead_time_exponent,
                     }
                 ),
-                use_autoregressive=test_use_autoregressive,
+                use_autoregressive=use_autoregressive,
             )
         warned = any("has no effect" in r.getMessage() for r in caplog.records)
         assert warned is expect_warning
@@ -304,7 +308,9 @@ class TestDDPM:
         assert torch.all(predicted_frame[:, 1] == 5)
         assert torch.count_nonzero(predicted_frame[:, 2]) == 0
 
-    @pytest.mark.parametrize("step_name", ["validation_step", "test_step"])
+    @pytest.mark.parametrize(
+        "step_name", ["validation_step", "test_step"], ids=["validation", "test"]
+    )
     def test_evaluation_step_shapes(
         self,
         cfg_loss: DictConfig,

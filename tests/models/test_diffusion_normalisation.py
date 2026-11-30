@@ -266,7 +266,8 @@ class TestDiffusionProcessorNormalisation:
         output = processor.rollout(x, y)
 
         # The statistics come from this batch, so both inputs are close to unit scale
-        assert int(processor.latent_normaliser.num_batches_tracked) == 1  # type: ignore[union-attr]
+        assert processor.latent_normaliser is not None
+        assert int(processor.latent_normaliser.num_batches_tracked) == 1
         for tensor in (clean[0], conditions[0]):
             per_channel = tensor.unflatten(1, (-1, CHANNELS))
             mean, std = per_channel_stats(per_channel)
