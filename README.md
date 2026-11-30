@@ -69,7 +69,7 @@
 | cryocast/losses/\_\_init\_\_.py                                    |        5 |        0 |    100% |           |
 | cryocast/losses/amse\_loss.py                                      |      154 |       17 |     89% |282-286, 289-290, 295-316 |
 | cryocast/losses/build\_loss.py                                     |       16 |        0 |    100% |           |
-| cryocast/losses/lead\_time\_weighted\_loss.py                      |       46 |        0 |    100% |           |
+| cryocast/losses/lead\_time\_weighted\_loss.py                      |       48 |        0 |    100% |           |
 | cryocast/losses/rmse\_loss.py                                      |       11 |        0 |    100% |           |
 | cryocast/metrics/\_\_init\_\_.py                                   |       12 |        0 |    100% |           |
 | cryocast/metrics/base\_daily\_metric.py                            |       42 |        4 |     90% |56-60, 68, 81 |
@@ -85,13 +85,15 @@
 | cryocast/metrics/sie.py                                            |       16 |        2 |     88% |     23-24 |
 | cryocast/metrics/spatial\_mean\_trace.py                           |       11 |        0 |    100% |           |
 | cryocast/metrics/ssim.py                                           |       45 |        2 |     96% |     56-57 |
-| cryocast/model\_service/\_\_init\_\_.py                            |        3 |        0 |    100% |           |
-| cryocast/model\_service/checkpoints.py                             |      205 |        0 |    100% |           |
-| cryocast/model\_service/model\_service.py                          |      267 |        4 |     99% |59-60, 219-220 |
+| cryocast/model\_service/\_\_init\_\_.py                            |        4 |        0 |    100% |           |
+| cryocast/model\_service/checkpoints.py                             |      124 |        0 |    100% |           |
+| cryocast/model\_service/legacy\_checkpoints.py                     |      120 |        0 |    100% |           |
+| cryocast/model\_service/model\_fitter.py                           |       91 |        0 |    100% |           |
+| cryocast/model\_service/model\_service.py                          |      130 |        4 |     97% |53-54, 167-168 |
 | cryocast/models/\_\_init\_\_.py                                    |        6 |        0 |    100% |           |
-| cryocast/models/base\_model.py                                     |      161 |        2 |     99% |  207, 211 |
+| cryocast/models/base\_model.py                                     |      155 |        0 |    100% |           |
 | cryocast/models/climatology.py                                     |       17 |        0 |    100% |           |
-| cryocast/models/common/\_\_init\_\_.py                             |       26 |        0 |    100% |           |
+| cryocast/models/common/\_\_init\_\_.py                             |       25 |        0 |    100% |           |
 | cryocast/models/common/activation\_checkpointing.py                |       18 |        0 |    100% |           |
 | cryocast/models/common/activations.py                              |        2 |        0 |    100% |           |
 | cryocast/models/common/channel\_adaptor.py                         |       20 |        0 |    100% |           |
@@ -102,7 +104,7 @@
 | cryocast/models/common/conv\_norm\_act.py                          |       11 |        0 |    100% |           |
 | cryocast/models/common/conv\_norm\_act\_upsample.py                |       12 |        0 |    100% |           |
 | cryocast/models/common/exponential\_relaxation.py                  |       20 |        0 |    100% |           |
-| cryocast/models/common/freezable.py                                |       13 |        0 |    100% |           |
+| cryocast/models/common/freezable.py                                |       22 |        0 |    100% |           |
 | cryocast/models/common/gated\_attention.py                         |       55 |       14 |     75% |51-52, 126-132, 137-138, 142-144 |
 | cryocast/models/common/glumb\_conv.py                              |       25 |        1 |     96% |        73 |
 | cryocast/models/common/lite\_mla.py                                |       35 |        2 |     94% |     45-46 |
@@ -116,12 +118,11 @@
 | cryocast/models/common/residual\_upsample.py                       |       17 |        1 |     94% |        69 |
 | cryocast/models/common/resizing\_interpolation.py                  |       15 |        0 |    100% |           |
 | cryocast/models/common/restrict\_range.py                          |       16 |        0 |    100% |           |
-| cryocast/models/common/shift.py                                    |       16 |        8 |     50% |11-15, 22-26 |
 | cryocast/models/common/skip\_connection.py                         |       24 |        2 |     92% |     68-69 |
 | cryocast/models/common/time\_embed.py                              |       10 |        0 |    100% |           |
 | cryocast/models/common/transformerblock.py                         |       14 |        0 |    100% |           |
 | cryocast/models/common/weighted\_upsample.py                       |       18 |        0 |    100% |           |
-| cryocast/models/ddpm.py                                            |      146 |        1 |     99% |       600 |
+| cryocast/models/ddpm.py                                            |      145 |        1 |     99% |       594 |
 | cryocast/models/decoders/\_\_init\_\_.py                           |        6 |        0 |    100% |           |
 | cryocast/models/decoders/base\_decoder.py                          |       20 |        2 |     90% |     64-65 |
 | cryocast/models/decoders/cnn\_decoder.py                           |       46 |        4 |     91% |92-93, 153-154 |
@@ -132,29 +133,32 @@
 | cryocast/models/diffusion/gaussian\_diffusion.py                   |       54 |        2 |     96% |     46-50 |
 | cryocast/models/diffusion/latent\_normaliser.py                    |       37 |        0 |    100% |           |
 | cryocast/models/diffusion/unet\_diffusion.py                       |       82 |        1 |     99% |       272 |
-| cryocast/models/encode\_process\_decode.py                         |      167 |        5 |     97% |141-146, 158-162 |
-| cryocast/models/encoders/\_\_init\_\_.py                           |        7 |        0 |    100% |           |
+| cryocast/models/encode\_process\_decode.py                         |      167 |        2 |     99% |   132-136 |
+| cryocast/models/encoders/\_\_init\_\_.py                           |        8 |        0 |    100% |           |
 | cryocast/models/encoders/base\_encoder.py                          |       42 |        2 |     95% |     84-85 |
 | cryocast/models/encoders/cnn\_encoder.py                           |       27 |        0 |    100% |           |
 | cryocast/models/encoders/deep\_compression\_encoder.py             |       44 |        6 |     86% |62-63, 65-66, 68-69 |
+| cryocast/models/encoders/encoder\_collection.py                    |       47 |        7 |     85% |36-37, 44-48, 96-101 |
 | cryocast/models/encoders/naive\_linear\_encoder.py                 |       17 |        0 |    100% |           |
 | cryocast/models/encoders/piecewise\_encoder.py                     |       22 |        0 |    100% |           |
 | cryocast/models/encoders/reprojection\_encoder.py                  |       38 |        0 |    100% |           |
 | cryocast/models/finalisers/\_\_init\_\_.py                         |        2 |        0 |    100% |           |
 | cryocast/models/finalisers/finaliser.py                            |       41 |        0 |    100% |           |
-| cryocast/models/multistage/\_\_init\_\_.py                         |        4 |        0 |    100% |           |
-| cryocast/models/multistage/decoder\_stage.py                       |       45 |        0 |    100% |           |
-| cryocast/models/multistage/encoder\_stage.py                       |       33 |        0 |    100% |           |
-| cryocast/models/multistage/processor\_stage.py                     |       16 |        0 |    100% |           |
+| cryocast/models/multistage/\_\_init\_\_.py                         |        6 |        0 |    100% |           |
+| cryocast/models/multistage/decoder\_stage.py                       |       24 |        0 |    100% |           |
+| cryocast/models/multistage/encoder\_stage.py                       |       26 |        0 |    100% |           |
+| cryocast/models/multistage/extract\_stages.py                      |       28 |        2 |     93% |     47-51 |
+| cryocast/models/multistage/processor\_stage.py                     |        5 |        0 |    100% |           |
+| cryocast/models/multistage/training\_stage.py                      |        6 |        0 |    100% |           |
 | cryocast/models/objectives/\_\_init\_\_.py                         |       15 |        0 |    100% |           |
-| cryocast/models/objectives/latent\_objective.py                    |       85 |        2 |     98% |   127-131 |
+| cryocast/models/objectives/latent\_objective.py                    |       88 |        2 |     98% |   133-137 |
 | cryocast/models/objectives/physical\_objective.py                  |       10 |        0 |    100% |           |
-| cryocast/models/objectives/training\_objective.py                  |        8 |        0 |    100% |           |
+| cryocast/models/objectives/training\_objective.py                  |        9 |        0 |    100% |           |
 | cryocast/models/persistence.py                                     |       19 |        0 |    100% |           |
 | cryocast/models/processors/\_\_init\_\_.py                         |        8 |        0 |    100% |           |
 | cryocast/models/processors/base\_processor.py                      |       31 |        0 |    100% |           |
 | cryocast/models/processors/conv\_lstm.py                           |       54 |        0 |    100% |           |
-| cryocast/models/processors/diffusion.py                            |      134 |        0 |    100% |           |
+| cryocast/models/processors/diffusion.py                            |      131 |        0 |    100% |           |
 | cryocast/models/processors/gsta.py                                 |       25 |        8 |     68% |76-77, 79, 109-120 |
 | cryocast/models/processors/null.py                                 |       12 |        0 |    100% |           |
 | cryocast/models/processors/unet.py                                 |       55 |        0 |    100% |           |
@@ -168,10 +172,10 @@
 | cryocast/synthetic/trajectories.py                                 |       77 |        9 |     88% |180-191, 207-211 |
 | cryocast/types/\_\_init\_\_.py                                     |        7 |        0 |    100% |           |
 | cryocast/types/annotations.py                                      |       12 |        0 |    100% |           |
-| cryocast/types/complex\_datatypes.py                               |      161 |        0 |    100% |           |
+| cryocast/types/complex\_datatypes.py                               |      186 |        0 |    100% |           |
 | cryocast/types/constants.py                                        |        6 |        0 |    100% |           |
 | cryocast/types/enums.py                                            |       31 |        0 |    100% |           |
-| cryocast/types/protocols.py                                        |       17 |        0 |    100% |           |
+| cryocast/types/protocols.py                                        |       21 |        0 |    100% |           |
 | cryocast/types/simple\_datatypes.py                                |       26 |        0 |    100% |           |
 | cryocast/utils.py                                                  |       77 |        0 |    100% |           |
 | cryocast/visualisations/\_\_init\_\_.py                            |        7 |        0 |    100% |           |
@@ -183,7 +187,7 @@
 | cryocast/visualisations/media\_publisher.py                        |      115 |        1 |     99% |       182 |
 | cryocast/visualisations/panel\_renderer.py                         |       88 |        2 |     98% |     61-62 |
 | cryocast/visualisations/style\_resolver.py                         |       30 |        0 |    100% |           |
-| **TOTAL**                                                          | **7311** |  **317** | **96%** |           |
+| **TOTAL**                                                          | **7367** |  **313** | **96%** |           |
 
 
 ## Setup coverage badge
