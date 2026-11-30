@@ -32,7 +32,7 @@
 | cryocast/data/\_\_init\_\_.py                                      |        5 |        0 |    100% |           |
 | cryocast/data/calendar\_day\_climatology.py                        |       40 |        0 |    100% |           |
 | cryocast/data/combined\_dataset.py                                 |       73 |        0 |    100% |           |
-| cryocast/data/common\_data\_module.py                              |      165 |        5 |     97% |264-265, 283-289 |
+| cryocast/data/common\_data\_module.py                              |      175 |        6 |     97% |266-267, 285-291, 437 |
 | cryocast/data/single\_dataset.py                                   |      167 |        1 |     99% |       349 |
 | cryocast/data/variable\_selection.py                               |       50 |        0 |    100% |           |
 | cryocast/exceptions.py                                             |        8 |        0 |    100% |           |
@@ -182,7 +182,7 @@
 | cryocast/visualisations/media\_publisher.py                        |      113 |        1 |     99% |       182 |
 | cryocast/visualisations/panel\_renderer.py                         |       87 |        2 |     98% |     60-61 |
 | cryocast/visualisations/style\_resolver.py                         |       30 |        0 |    100% |           |
-| **TOTAL**                                                          | **6983** |  **336** | **95%** |           |
+| **TOTAL**                                                          | **6993** |  **337** | **95%** |           |
 
 
 ## Setup coverage badge
