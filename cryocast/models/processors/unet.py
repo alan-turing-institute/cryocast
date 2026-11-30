@@ -2,6 +2,7 @@ from typing import Any
 
 import torch
 from torch import nn
+from typing_extensions import override
 
 from cryocast.models.common import CommonConvBlock, ConvNormActUpsample
 from cryocast.types import TensorNCHW
@@ -109,6 +110,7 @@ class UNetProcessor(BaseProcessor):
             channels[0], self.data_space.channels, kernel_size=1, padding="same"
         )
 
+    @override
     def forward(self, x: TensorNCHW) -> TensorNCHW:
         """Forward step: apply UNet model to a window of history/forecast timesteps.
 

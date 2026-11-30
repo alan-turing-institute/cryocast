@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, Any
 
 import hydra
 from omegaconf import DictConfig
+from typing_extensions import override
 
 from cryocast.losses import LeadTimeWeightedLoss
 from cryocast.models import BaseModel, EncodeProcessDecode
@@ -99,6 +100,7 @@ class EncoderStage(BaseModel):
             metrics=copy.deepcopy(list(template.metric_cfgs.values())),
         )
 
+    @override
     def forward(self, inputs: dict[str, TensorNTCHW]) -> TensorNTCHW:
         """Forward step of the model.
 
@@ -110,6 +112,7 @@ class EncoderStage(BaseModel):
         latent = self.encoder(inputs["target"].squeeze(1))
         return self.decoder(latent).unsqueeze(1)
 
+    @override
     def process_batch(self, batch: dict[str, TensorNTCHW]) -> dict[str, TensorNTCHW]:
         """Extract only the first time step of only the relevant batch element.
 

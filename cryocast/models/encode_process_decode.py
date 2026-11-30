@@ -572,6 +572,7 @@ class EncodeProcessDecode(BaseModel):
             equilibrium=equilibrium,
         )
 
+    @override
     def forward(self, inputs: dict[str, TensorNTCHW]) -> TensorNTCHW:
         """Forward step of the model (used for inference).
 

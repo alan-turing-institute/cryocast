@@ -1,4 +1,5 @@
 from torch import nn
+from typing_extensions import override
 
 from cryocast.types import TensorNCHW
 
@@ -25,6 +26,7 @@ class PatchEmbedding(nn.Module):
             in_channels, emb_dim, kernel_size=patch_size, stride=patch_size
         )
 
+    @override
     def forward(self, x: TensorNCHW) -> TensorNCHW:
         """Convert input image into patch embeddings.
 

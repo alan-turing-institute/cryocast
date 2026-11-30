@@ -3,6 +3,7 @@ from typing import Any, ClassVar, NoReturn
 
 import torch
 import torch.nn.functional as F
+from typing_extensions import override
 
 from cryocast.losses import LeadTimeWeightedLoss
 from cryocast.models.common import Mask, RestrictRange
@@ -30,6 +31,7 @@ class SimpleEncoder2D(torch.nn.Module):
             torch.nn.SiLU(),
         )
 
+    @override
     def forward(self, x: TensorNCHW) -> TensorNCHW:
         """Forward pass through the encoder block.
 
@@ -196,6 +198,7 @@ class DDPM(BaseModel):
         # Only emit the ERA5-forecast-missing warning once per model instance
         self._warned_missing_era5_forecast = False
 
+    @override
     def forward(self, *args: Any, **kwargs: Any) -> NoReturn:
         msg = "This model uses `training_step`, `validation_step`, and `test_step` instead of `forward()`"
         raise NotImplementedError(msg)
@@ -439,6 +442,7 @@ class DDPM(BaseModel):
         # Combine into final conditioning tensor [B, cond, H, W].
         return torch.cat([osisaf_features, era5_features], dim=1)
 
+    @override
     def training_step(
         self, batch: dict[str, TensorNTCHW], _batch_idx: int
     ) -> ModelStepOutput:
@@ -507,6 +511,7 @@ class DDPM(BaseModel):
         self.train_metrics.update(prediction, target)
         return ModelStepOutput(prediction, target, loss)
 
+    @override
     def validation_step(
         self, batch: dict[str, TensorNTCHW], _batch_idx: int
     ) -> ModelStepOutput:
@@ -548,6 +553,7 @@ class DDPM(BaseModel):
         self.validation_metrics.update(prediction, target)
         return ModelStepOutput(prediction, target, loss)
 
+    @override
     def test_step(
         self,
         batch: dict[str, TensorNTCHW],

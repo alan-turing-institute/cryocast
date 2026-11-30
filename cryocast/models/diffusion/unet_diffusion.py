@@ -12,6 +12,7 @@ import math
 
 import torch
 from torch import nn
+from typing_extensions import override
 
 from cryocast.models.common import (
     CommonConvBlock,
@@ -181,6 +182,7 @@ class UNetDiffusion(nn.Module):
             channels[0], output_channels, kernel_size=1, padding="same"
         )
 
+    @override
     def forward(
         self,
         noise: torch.Tensor,

@@ -56,6 +56,7 @@ block_bottleneck = CommonConvBlock(
 """
 
 from torch import Tensor, nn
+from typing_extensions import override
 
 from .conv_norm_act import ConvNormAct
 
@@ -105,6 +106,7 @@ class CommonConvBlock(nn.Module):
             )
         )
 
+    @override
     def forward(self, x: Tensor) -> Tensor:
         """Apply stacked ConvNormAct layers to input tensor."""
         return self.block(x)

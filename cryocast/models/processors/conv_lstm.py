@@ -2,6 +2,7 @@ from typing import Any
 
 import torch
 from torch import Tensor, nn
+from typing_extensions import override
 
 from cryocast.models.common import ConvLSTMCell, checkpoint_activations
 from cryocast.types import ProcessorOutput, TensorNCHW, TensorNTCHW
@@ -97,7 +98,8 @@ class ConvLSTMProcessor(BaseProcessor):
                 layer_input = self.dropout(layer_input)
         return next_states
 
-    def rollout(self, x: TensorNTCHW, y: TensorNTCHW | None = None) -> ProcessorOutput:  # noqa: ARG002
+    @override
+    def rollout(self, x: TensorNTCHW, y: TensorNTCHW | None = None) -> ProcessorOutput:
         """Consume history and autoregressively forecast future latent frames."""
         # Initialise hidden states with zeros for every layer
         current: TensorNCHW = x[:, 0]

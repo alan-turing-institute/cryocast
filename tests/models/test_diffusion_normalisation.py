@@ -7,6 +7,7 @@ import torch
 from lightning import Callback, LightningDataModule, LightningModule, Trainer
 from omegaconf import DictConfig
 from torch.utils.data import DataLoader
+from typing_extensions import override
 
 from cryocast.callbacks.ema_weight_averaging_callback import EMAWeightAveragingCallback
 from cryocast.models import EncodeProcessDecode
@@ -101,6 +102,7 @@ class _DataModule(LightningDataModule):
             for _ in range(4)
         ]
 
+    @override
     def train_dataloader(self) -> DataLoader[dict[str, torch.Tensor]]:
         """Return the training batches."""
         return DataLoader(self.samples, batch_size=2)  # type: ignore[arg-type]
@@ -113,8 +115,9 @@ class _RecordStatistics(Callback):
         """Start with no records."""
         self.records: list[dict[str, torch.Tensor]] = []
 
+    @override
     def on_train_batch_start(
-        self, _trainer: Trainer, pl_module: LightningModule, *_args: Any
+        self, trainer: Trainer, pl_module: LightningModule, batch: Any, batch_idx: int
     ) -> None:
         """Record a copy of the normaliser buffers."""
         normaliser = _normaliser(pl_module)

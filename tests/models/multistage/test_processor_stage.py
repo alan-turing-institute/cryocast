@@ -3,6 +3,7 @@ from typing import Any
 import pytest
 import torch
 from omegaconf import DictConfig
+from typing_extensions import override
 
 from cryocast.models.multistage import DecoderStage, EncoderStage, ProcessorStage
 from cryocast.models.objectives import LatentObjective
@@ -24,6 +25,7 @@ class _CaptureLatentLossProcessor(BaseProcessor):
         super().__init__(computes_loss_in_latent_space=True, **kwargs)
         self.target: TensorNTCHW | None = None
 
+    @override
     def rollout(self, x: TensorNTCHW, y: TensorNTCHW | None = None) -> ProcessorOutput:
         self.target = y
         prediction = x[:, -1:].expand(-1, self.n_forecast_steps, -1, -1, -1)

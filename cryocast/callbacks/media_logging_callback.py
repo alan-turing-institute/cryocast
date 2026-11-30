@@ -10,6 +10,7 @@ from lightning import LightningModule, Trainer
 from lightning.pytorch import Callback
 from torch import Tensor
 from torch.utils.data import DataLoader
+from typing_extensions import override
 
 from cryocast.data import CombinedDataset
 from cryocast.models import BaseModel
@@ -443,12 +444,13 @@ class MediaLoggingCallback(Callback):
         # Make the plots
         self.make_plots(trainer, pl_module, *ds_tuple)
 
+    @override
     def on_test_batch_end(
         self,
         trainer: Trainer,
         pl_module: LightningModule,
         outputs: Tensor | Mapping[str, Any] | None,
-        batch: Any,  # noqa: ANN401, ARG002
+        batch: Any,
         batch_idx: int,
         dataloader_idx: int = 0,
     ) -> None:
@@ -464,16 +466,18 @@ class MediaLoggingCallback(Callback):
             dataloaders=trainer.test_dataloaders,
         )
 
+    @override
     def on_test_epoch_end(self, trainer: Trainer, pl_module: LightningModule) -> None:
         """Called at the end of each test epoch."""
         self.on_epoch_end(trainer, pl_module, trainer.test_dataloaders)
 
+    @override
     def on_validation_batch_end(
         self,
         trainer: Trainer,
         pl_module: LightningModule,
         outputs: Tensor | Mapping[str, Any] | None,
-        batch: Any,  # noqa: ANN401, ARG002
+        batch: Any,
         batch_idx: int,
         dataloader_idx: int = 0,
     ) -> None:
@@ -493,6 +497,7 @@ class MediaLoggingCallback(Callback):
             dataloaders=trainer.val_dataloaders,
         )
 
+    @override
     def on_validation_epoch_end(
         self, trainer: Trainer, pl_module: LightningModule
     ) -> None:

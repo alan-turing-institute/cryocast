@@ -7,6 +7,7 @@ from lightning import Trainer
 from lightning.pytorch.loggers import WandbLogger
 from lightning.pytorch.trainer.states import TrainerFn
 from torchmetrics import MeanAbsoluteError, Metric, MetricCollection
+from typing_extensions import override
 
 from cryocast.callbacks.metric_summary_callback import MetricSummaryCallback
 from cryocast.metrics import (
@@ -42,11 +43,13 @@ class MockMappingMetric(Metric):
         super().__init__()
         self.add_state("total", default=torch.tensor(0.0), dist_reduce_fx="sum")
 
+    @override
     def update(self, preds: torch.Tensor, target: torch.Tensor) -> None:
         """Accumulate the absolute error."""
         self.total += (preds - target).abs().sum()
 
-    def compute(self) -> dict[str, torch.Tensor]:  # type: ignore[override]
+    @override
+    def compute(self) -> dict[str, torch.Tensor]:
         """Return the accumulated total inside a mapping."""
         return {"total": self.total}
 
