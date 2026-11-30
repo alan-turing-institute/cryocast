@@ -101,7 +101,7 @@ def _build_multistage_service(mask_dir: Path) -> ModelService:
         "loss": {"_target_": "torch.nn.MSELoss"},
     }
     service = ModelService.__new__(ModelService)
-    service.config_ = OmegaConf.create(
+    service.config = OmegaConf.create(
         {
             "loss": {"_target_": "torch.nn.MSELoss"},
             "model": {"decoder": decoder},
@@ -113,7 +113,7 @@ def _build_multistage_service(mask_dir: Path) -> ModelService:
             },
         }
     )
-    service.data_module_ = cast(
+    service.data_module = cast(
         "Any",
         SimpleNamespace(
             datasets={"sic": SimpleNamespace(variable_names=["sic"])},
@@ -183,7 +183,7 @@ def _staged_service(
     Patch `EXTRACT_STAGES` to give the stages.
     """
     service = ModelService.__new__(ModelService)
-    service.config_ = OmegaConf.create(
+    service.config = OmegaConf.create(
         {
             "loss": {},
             "reporting": {"metrics": []},
@@ -191,9 +191,9 @@ def _staged_service(
             | (train_config or {}),
         }
     )
-    service.data_module_ = MagicMock()
-    service.fitter_ = MagicMock(fit=fit or MagicMock())
-    service.fitter_.build_run_directory.return_value = run_dir or Path()
+    service.data_module = MagicMock()
+    service.fitter = MagicMock(fit=fit or MagicMock())
+    service.fitter.build_run_directory.return_value = run_dir or Path()
     service.model_ = MagicMock()
     return service
 
@@ -401,20 +401,12 @@ class TestModelService:
         assert service.config == cfg_model_service
         assert "Could not load the checkpoint configuration" in caplog.text
 
-    def test_config_raises_when_not_initialised(self) -> None:
-        service = ModelService.__new__(ModelService)
-        service.config_ = DictConfig({})
-
-        with pytest.raises(AttributeError, match="config"):
-            _ = service.config
-
     def test_data_module_lazily_constructs_and_caches(
         self, cfg_model_service: DictConfig
     ) -> None:
         """Build the data module once from config, then reuse the cached instance."""
         service = ModelService.__new__(ModelService)
-        service.config_ = cfg_model_service
-        service.data_module_ = None
+        service.config = cfg_model_service
 
         with pytest.MonkeyPatch.context() as mp:
             mock_data_module_cls = MagicMock(
@@ -433,35 +425,34 @@ class TestModelService:
     def test_fitter_lazily_constructs_and_caches(self) -> None:
         """Build the fitter once from the config and data module, then reuse it."""
         service = ModelService.__new__(ModelService)
-        service.config_ = DictConfig({"train": {}})
-        service.data_module_ = MagicMock()
-        service.fitter_ = None
+        service.config = DictConfig({"train": {}})
+        service.data_module = MagicMock()
         service.fully_deterministic = True
 
         first = service.fitter
         second = service.fitter
 
         assert first is second
-        assert first.config is service.config_
-        assert first.data_module is service.data_module_
+        assert first.config is service.config
+        assert first.data_module is service.data_module
         assert first.fully_deterministic is True
 
     def test_evaluate_runs_trainer_test(self) -> None:
         service = ModelService.__new__(ModelService)
-        service.config_ = DictConfig({"evaluate": {"trainer": {}}})
+        service.config = DictConfig({"evaluate": {"trainer": {}}})
         service.model_ = MagicMock()
-        service.data_module_ = MagicMock()
+        service.data_module = MagicMock()
         trainer = MagicMock()
 
         mock_build_trainer = MagicMock(return_value=trainer)
-        service.fitter_ = MagicMock(build_trainer=mock_build_trainer)
+        service.fitter = MagicMock(build_trainer=mock_build_trainer)
         service.evaluate()
 
         mock_build_trainer.assert_called_once_with(
-            config=service.config_["evaluate"], project="evaluate"
+            config=service.config["evaluate"], project="evaluate"
         )
         trainer.test.assert_called_once_with(
-            model=service.model_, datamodule=service.data_module_
+            model=service.model_, datamodule=service.data_module
         )
 
     @pytest.mark.parametrize(
@@ -512,11 +503,11 @@ class TestModelService:
     def test_train_single_stage(self) -> None:
         service = ModelService.__new__(ModelService)
         service.model_ = MagicMock(spec=EncodeProcessDecode)
-        service.config_ = DictConfig({"train": "train_config"})
+        service.config = DictConfig({"train": "train_config"})
         service.checkpoint_file = None
 
         mock_fit = MagicMock()
-        service.fitter_ = MagicMock(fit=mock_fit)
+        service.fitter = MagicMock(fit=mock_fit)
         service.train()
 
         mock_fit.assert_called_once_with(
@@ -529,11 +520,11 @@ class TestModelService:
         service.model_.verify_single_stage_trainable.side_effect = ValueError(
             "decoder is frozen"
         )
-        service.config_ = DictConfig({"train": "train_config"})
+        service.config = DictConfig({"train": "train_config"})
         service.checkpoint_file = None
 
         mock_fit = MagicMock()
-        service.fitter_ = MagicMock(fit=mock_fit)
+        service.fitter = MagicMock(fit=mock_fit)
         with pytest.raises(ValueError, match="decoder is frozen"):
             service.train()
 
@@ -543,14 +534,14 @@ class TestModelService:
         """Resume training from the checkpoint that the model was loaded from."""
         service = ModelService.__new__(ModelService)
         service.model_ = MagicMock()
-        service.config_ = DictConfig({"train": "train_config"})
+        service.config = DictConfig({"train": "train_config"})
         path = tmp_path / "last.ckpt"
         path.write_text("checkpoint")
         checkpoint_file = CheckpointFile(path)
         service.checkpoint_file = checkpoint_file
 
         mock_fit = MagicMock()
-        service.fitter_ = MagicMock(fit=mock_fit)
+        service.fitter = MagicMock(fit=mock_fit)
         service.train()
 
         mock_fit.assert_called_once_with(
@@ -834,7 +825,7 @@ class TestModelService:
         }
         path = tmp_path / "decoder.epoch=2-step=10.ckpt"
         torch.save({"state_dict": expected}, path)
-        service.fitter_ = MagicMock()
+        service.fitter = MagicMock()
 
         with pytest.MonkeyPatch.context() as mp:
             mp.setattr(EXTRACT_STAGES, lambda *_args: [stage])
@@ -926,7 +917,7 @@ def _service_with(model: SimpleNamespace, data_module: SimpleNamespace) -> Model
     """Build a ModelService around a model and a data module."""
     service = ModelService.__new__(ModelService)
     service.model_ = model  # type: ignore[assignment]
-    service.data_module_ = data_module  # type: ignore[assignment]
+    service.data_module = data_module  # type: ignore[assignment]
     return service
 
 

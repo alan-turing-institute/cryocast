@@ -1,6 +1,7 @@
 import logging
 import os
 import shutil
+from functools import cached_property
 from pathlib import Path
 from typing import cast
 
@@ -28,7 +29,7 @@ log = logging.getLogger(__name__)
 class ModelService:
     def __init__(self, config: DictConfig) -> None:
         """Initialize the model service."""
-        self.config_ = config
+        self.config = config
 
         # If a random seed was specified in the configuration, set it for reproducibility.
         if (seed := config.get("random", {}).get("seed", None)) is not None:
@@ -57,8 +58,6 @@ class ModelService:
         patch_open_file_limit()
 
         self.checkpoint_file: CheckpointFile | None = None
-        self.data_module_: CommonDataModule | None = None
-        self.fitter_: ModelFitter | None = None
         self.model_: BaseModel | None = None
 
     @classmethod
@@ -143,35 +142,23 @@ class ModelService:
         return builder
 
     @property
-    def config(self) -> DictConfig:
-        """Get the full configuration."""
-        if not self.config_:
-            msg = "Model config has not been initialised."
-            raise AttributeError(msg)
-        return self.config_
-
-    @property
     def data_context(self) -> DataContext:
         """Get the model arguments that come from the data."""
         return DataContext.from_data_module(self.data_module)
 
-    @property
+    @cached_property
     def data_module(self) -> CommonDataModule:
         """Get the data module instance."""
-        if not self.data_module_:
-            self.data_module_ = CommonDataModule(self.config)
-        return self.data_module_
+        return CommonDataModule(self.config)
 
-    @property
+    @cached_property
     def fitter(self) -> ModelFitter:
         """Get the fitter that builds trainers and fits models on the data module."""
-        if not self.fitter_:
-            self.fitter_ = ModelFitter(
-                self.config,
-                self.data_module,
-                fully_deterministic=self.fully_deterministic,
-            )
-        return self.fitter_
+        return ModelFitter(
+            self.config,
+            self.data_module,
+            fully_deterministic=self.fully_deterministic,
+        )
 
     @property
     def model(self) -> BaseModel:
