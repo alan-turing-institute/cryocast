@@ -4,6 +4,7 @@ from functools import cached_property
 
 import numpy as np
 from torch.utils.data import Dataset
+from typing_extensions import override
 
 from cryocast.types import ArrayTCHW
 
@@ -138,6 +139,7 @@ class CombinedDataset(Dataset):
         """Return the total length of the dataset."""
         return len(self.dates)
 
+    @override
     def __getitem__(self, idx: int) -> dict[str, ArrayTCHW]:
         """Return the data for a single timestep as a dictionary.
 

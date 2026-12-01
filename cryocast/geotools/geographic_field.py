@@ -4,6 +4,7 @@ import numpy as np
 from earthkit.data import Field
 from earthkit.data.core.metadata import Metadata
 from numpy.typing import NDArray
+from typing_extensions import override
 
 from .geographic_grid import GeographicGrid
 from .geographic_metadata import GeographicMetadata
@@ -17,23 +18,27 @@ class GeographicField(Field):
             cast("Metadata", field.metadata()), geography
         )
 
+    @override
     def __repr__(self) -> str:
         """Return a string representation of the GeographicField, including the underlying field."""
         return f"{self.__class__.__name__}({self._field!r})"
 
     @property
+    @override
     def _metadata(self) -> Metadata:
         """Return the geographic metadata for the field."""
         return self.geo_metadata
 
-    def _values(self, dtype: Any | None = None) -> Any:  # noqa: ANN401
+    @override
+    def _values(self, dtype: Any | None = None) -> Any:
         """Delegate creation of values to the underlying field."""
         return self._field._values(dtype)
 
+    @override
     def clone(
         self,
         *,
-        values: Any | None = None,  # noqa: ANN401
+        values: Any | None = None,
         metadata: Metadata | None = None,
         **kwargs: Any,
     ) -> "GeographicField":
@@ -42,13 +47,15 @@ class GeographicField(Field):
             self.geo_metadata.geography,
         )
 
+    @override
     def message(self) -> bytes:
         """Delegate message generation to the underlying field."""
         return self._field.message()
 
+    @override
     def to_latlon(
         self,
-        flatten: bool = True,  # noqa: FBT001, FBT002
+        flatten: bool = True,
         dtype: type | None = None,
         index: int | None = None,
     ) -> dict[str, Any]:
@@ -70,9 +77,10 @@ class GeographicField(Field):
             lons = lons[index]
         return {"lat": lats, "lon": lons}
 
+    @override
     def to_numpy(
         self,
-        flatten: bool = False,  # noqa: FBT001, FBT002
+        flatten: bool = False,
         dtype: type | None = None,
         index: int | None = None,
     ) -> NDArray[np.generic]:

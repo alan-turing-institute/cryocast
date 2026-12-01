@@ -74,8 +74,9 @@ class MatplotlibRenderer:
 
         return cmap
 
+    @staticmethod
     @contextlib.contextmanager
-    def _suppress_mpl_animation_logs(self) -> Generator[None]:
+    def _suppress_mpl_animation_logs() -> Generator[None]:
         """Temporarily suppress matplotlib animation INFO log messages."""
         mpl_logger = logging.getLogger("matplotlib.animation")
         original_level = mpl_logger.level
@@ -85,7 +86,8 @@ class MatplotlibRenderer:
         finally:
             mpl_logger.setLevel(original_level)
 
-    def _image_from_figure(self, figure: Figure, *, dpi: int) -> ImageFile:
+    @staticmethod
+    def _image_from_figure(figure: Figure, *, dpi: int) -> ImageFile:
         """Convert a matplotlib figure to a PIL image file."""
         buffer = BytesIO()
         figure.savefig(buffer, format="png", dpi=dpi, bbox_inches="tight")

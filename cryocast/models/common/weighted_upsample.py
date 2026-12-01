@@ -3,6 +3,7 @@ from typing import Literal
 import torch
 from torch import Tensor, nn
 from torch.nn.init import kaiming_normal_
+from typing_extensions import override
 
 
 class WeightedUpsample(nn.Module):
@@ -66,5 +67,6 @@ class WeightedUpsample(nn.Module):
             nn.PixelShuffle(upsample_factor),
         )
 
+    @override
     def forward(self, x: Tensor) -> Tensor:
         return self.block(x)

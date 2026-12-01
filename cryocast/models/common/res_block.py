@@ -3,6 +3,7 @@
 from typing import Any
 
 from torch import Tensor, nn
+from typing_extensions import override
 
 from .glumb_conv import GLUMBConv
 from .lite_mla import LiteMLA
@@ -61,6 +62,7 @@ class ResBlock(nn.Module):
             **conv_kwargs,
         )
 
+    @override
     def forward(self, x: Tensor) -> Tensor:
         if self.attn is not None and self.attn_norm is not None:
             x = x + self.attn(self.attn_norm(x))

@@ -1,9 +1,10 @@
 # CryoCast
 
-**CryoCast** is a multimodal pipeline for predicting sea ice.
-It performs multi-modal data fusion across satellite, sensor and post-processed datasets to produce state-of-the-art sea-ice forecasts.
+**CryoCast** is a multimodal machine-learning framework for sea-ice forecasting.
+It combines satellite observations, Argo float data and ERA5 reanalysis fields.
+It makes short-term forecasts of Arctic and Antarctic sea-ice concentration.
 
-Example Arctic and Antarctic sea-ice concentration forecasts are shown below.
+The figures below show example forecasts.
 
 ### Arctic
 
@@ -13,19 +14,15 @@ Example Arctic and Antarctic sea-ice concentration forecasts are shown below.
 
 ![Example CryoCast Antarctic sea ice concentration forecast compared with observations](assets/prediction-fullsouth-ddpm-v2026.07.png)
 
-## Getting started
+## Get started
 
-- [User Guide](user-guide/index.md) - installation, configuration, and the `cryocast` CLI
-- [API Reference](api/index.md) - every public module, class, and function
+1. Install CryoCast. Follow the steps in [Installation](user-guide/installation.md).
+2. Make sure that the `cryocast` command works:
 
-## Quick install
+    ```bash
+    uv run cryocast --help
+    ```
 
-```bash
-pip install git+https://github.com/alan-turing-institute/cryocast
-```
+3. Read the [User Guide](user-guide/index.md) for configuration, data and commands.
 
-Then run:
-
-```bash
-cryocast --help
-```
+The [API Reference](api/index.md) gives the public modules, classes and functions.

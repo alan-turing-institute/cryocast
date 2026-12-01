@@ -1,74 +1,74 @@
 # Loss functions
 
-## Selecting a loss
+## Select a loss
 
-The training loss is a Hydra config group. The default is set in `cryocast/config/base.yaml`
-(`loss: amse`) and can be overridden on any command line:
+The training loss is a Hydra config group.
+The default is `loss: amse`, in `cryocast/config/base.yaml`.
+To use a different loss, set it on the command line:
 
 ```bash
 uv run cryocast train --config-name <config> loss=mse
 uv run cryocast train --config-name <config> loss=huber loss.delta=0.1
-uv run cryocast train --config-name <config> loss.mode=hybrid loss.spectral_weight=0.1 loss.lead_time_exponent=2
+uv run cryocast train --config-name <config> loss.mode=hybrid loss.spectral_weight=0.1
 ```
 
-Each option corresponds to a file in `cryocast/config/loss/`, whose header comments carry the full
-parameter documentation; this page summarises how to choose between them.
+Each option is a file in `cryocast/config/loss/`.
+The header comments of each file give the full parameter documentation.
 
 ## Supported losses
 
-| `loss=` | what it is | pros | cons |
+| `loss=` | Description | Advantages | Disadvantages |
 |---|---|---|---|
-| `huber` | quadratic below `delta`, linear above | smooth near zero, robust to outliers, loss stays in target units above `delta` | needs `delta` chosen; below `delta` it inherits MSE's blur incentive (see AMSE) |
-| `mse` | squared residual | smooth everywhere; strong gradient on large errors | outlier-sensitive; strongest amplitude-damping (blur) incentive |
-| `mae` | absolute residual | fully outlier-robust; constant gradient | non-smooth at zero; weak signal on small errors |
-| `rmse` | `sqrt(MSE + eps)` | interpretable in target units | same optimum as MSE; gradient rescaled by the running loss value |
-| `smooth_l1` | Huber variant with `beta` transition | as Huber; PyTorch-native parameterisation | as Huber |
-| `amse` (default) | spectral anti-blur loss (Subich et al. 2025, arXiv:2501.19374, flat-grid adaptation) | removes the "double penalty": matching the target's power spectrum per scale band is optimal at any coherence, so partially-predictable fine scales are no longer rewarded for being damped | more expensive than pointwise losses (FFT per step); `hybrid` mode introduces `spectral_weight` to calibrate |
+| `amse` (default) | Spectral anti-blur loss (Subich et al. 2025, arXiv:2501.19374, flat-grid adaptation) | It removes the "double penalty", so it does not reward a blurred forecast | It costs more than a pointwise loss (one FFT for each step). `hybrid` mode needs a calibrated `spectral_weight`. |
+| `huber` | Quadratic below `delta`, linear above `delta` | Smooth near zero. Robust to outliers. | You must select `delta`. Below `delta`, it rewards blur as MSE does. |
+| `mse` | Squared residual | Smooth everywhere. Strong gradient on large errors. | Sensitive to outliers. It gives the strongest reward for blur. |
+| `mae` | Absolute residual | Robust to outliers. Constant gradient. | Not smooth at zero. Weak signal on small errors. |
+| `rmse` | `sqrt(MSE + eps)` | Same units as the target | Same optimum as MSE. The current loss value scales the gradient. |
+| `smooth_l1` | Huber variant with a `beta` transition | As Huber. Native PyTorch parameters. | As Huber |
 
-## Why an anti-blur loss exists (the double penalty, in two sentences)
+## The double penalty
 
-For any squared-error-type loss, the loss-optimal amplitude of a spatial scale the
-model cannot predict perfectly equals its coherence with the target — at 50 %
-coherence the optimal move is to halve that scale's amplitude. Spatial blur is
-therefore the *optimum* of pointwise training, not a failure of it; AMSE modifies the
-per-scale decomposition so that preserving the target's spectrum is optimal instead
-(full derivation in the header of `cryocast/losses/amse_loss.py`).
+For a squared-error loss, the optimal amplitude of a spatial scale is equal to its coherence with the target.
+For example, at 50 % coherence, the optimal forecast halves the amplitude of that scale.
+Thus blur is the optimum of a pointwise loss.
+AMSE changes the loss for each scale band, so that the optimum keeps the power spectrum of the target.
+The header of `cryocast/losses/amse_loss.py` gives the full derivation.
 
 ### AMSE options
 
-* `loss.mode=hybrid` (default): standard Huber plus `spectral_weight` × the AMSE
-  excess. At `spectral_weight=0` this is exactly the Huber control. Calibrate
-  `spectral_weight` so the spectral term carries ~10 % of the total loss at
-  initialisation (the untrained model's Huber/excess ratio differs per architecture).
-* `loss.mode=pure`: the AMSE objective alone (no `spectral_weight`).
-* `loss.wavenumber_weight=fastnet` (default off): re-weights the spectral penalty
-  toward fine scales by `max(N_k * k^sqrt(3), 1)` (FastNet, arXiv:2509.17601) at
-  unchanged total, moving the penalty onto ice-edge scales.
-* `loss.static_ref_path=<path.npy>` (default off): subtracts a static reference field
-  from both prediction and target before the spectral terms, so static
-  climatological structure does not dilute the anti-blur signal.
+| Option | Default | Effect |
+|--------|---------|--------|
+| `loss.mode=hybrid` | Yes | Huber plus `spectral_weight` × the AMSE excess. With `spectral_weight=0`, this is the Huber loss. |
+| `loss.mode=pure` | No | The AMSE objective only. `spectral_weight` has no effect. |
+| `loss.spectral_weight` | `0.1` | The weight of the spectral term in `hybrid` mode |
+| `loss.wavenumber_weight=fastnet` | Off | Moves the spectral penalty towards fine scales by `max(N_k * k^sqrt(3), 1)` (FastNet, arXiv:2509.17601). The total penalty does not change. |
+| `+loss.static_ref_path=<path.npy>` | Off | Subtracts a static reference field from the prediction and the target before the spectral terms |
 
-Both optional flags are bit-for-bit inert when off.
+Calibrate `spectral_weight` so that the spectral term is approximately 10 % of the total loss at initialisation.
+The ratio is different for each architecture.
+When the two optional settings are off, the loss is bit-for-bit unchanged.
+`amse.yaml` does not contain `static_ref_path`, so put a `+` before the key.
 
-## Weighting by lead time
+## Weight by lead time
 
-Every loss YAML has a `lead_time_exponent` key, which defaults to `null` (no lead-time weighting).
-Setting `loss.lead_time_exponent=X` makes forecast days further into the future contribute more.
-The loss is evaluated separately at each lead time and the per-day values are combined with weights `w_t = (t + 1) ** lead_time_exponent`.
-These are rescaled to have mean 1 so the overall magnitude of the loss is comparable to unweighted runs.
+Each loss YAML has a `lead_time_exponent` key.
+The default is `null`, which gives no lead-time weighting.
+If you set `loss.lead_time_exponent=X`, longer lead times have a larger effect on the loss.
+The loss is calculated at each lead time `t` and combined with weights `w_t = (t + 1) ** X`.
+The weights have a mean of 1, so the loss stays at the same scale as an unweighted loss.
 
 ```bash
-uv run cryocast train --config-name <config> loss.lead_time_exponent=1             # default loss, linear scaling
-uv run cryocast train --config-name <config> loss=huber loss.lead_time_exponent=2  # Huber, quadratic scaling
+uv run cryocast train --config-name <config> loss.lead_time_exponent=1             # default loss, linear weights
+uv run cryocast train --config-name <config> loss=huber loss.lead_time_exponent=2  # Huber, quadratic weights
 ```
 
-For models like multistage-encoder, multistage-decoder and autoregressive DDPM, training is
-optimised one step at a time, so lead-time weighting has no effect.
+The encoder stage and the decoder stage of multistage training and an autoregressive diffusion processor train on one step at a time.
+For them, lead-time weighting has no effect.
 
 !!! note
-    `lead_time_exponent=0` gives uniform weighting, which is identical to the unweighted loss for
-    most losses. For losses that perform non-linear operations on the whole tensor (e.g. `rmse`, or `amse` with `wavenumber_weight=fastnet`), the mean of the per-day values will be close but not identical to the unweighted loss.
+    `lead_time_exponent=0` gives uniform weights.
+    For most losses, this is the same as the unweighted loss.
+    For a loss that is not linear over the full tensor (for example `rmse`, or `amse` with `wavenumber_weight=fastnet`), the result is near to the unweighted loss, but not equal.
 
 !!! warning
-    The wrapped loss must return a scalar or the weighting will cause a confusing error. This is
-    caught at build time.
+    Use a loss that returns a scalar. If the loss has `reduction='none'`, CryoCast raises a `ValueError` when it makes the loss.

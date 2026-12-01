@@ -41,6 +41,7 @@ import numpy as np
 import torch
 from torch import nn
 from torch.nn import functional
+from typing_extensions import override
 
 from cryocast.types import NDIM_NHW, NDIM_NTCHW
 
@@ -383,6 +384,7 @@ class AMSELoss(nn.Module):
         contributions = self._weight_bins(grouped, height, width)
         return contributions.sum(dim=-1).reshape(-1) + dc
 
+    @override
     def forward(self, prediction: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
         """Return the scalar loss for prediction/target of shape [..., H, W]."""
         if self.mode == "pure":

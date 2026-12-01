@@ -3,6 +3,7 @@ from pathlib import Path
 import torch
 from lightning import LightningModule, Trainer
 from lightning.pytorch.callbacks import Callback, ModelCheckpoint
+from typing_extensions import override
 
 
 class UnconditionalCheckpoint(Callback):
@@ -30,7 +31,8 @@ class UnconditionalCheckpoint(Callback):
         if value:
             self.impl.dirpath = str(Path(value).absolute())
 
-    def on_train_end(self, trainer: Trainer, pl_module: LightningModule) -> None:  # noqa: ARG002
+    @override
+    def on_train_end(self, trainer: Trainer, pl_module: LightningModule) -> None:
         """Called when training ends."""
         if self._on_train_end:
             self.save_unconditionally(trainer)

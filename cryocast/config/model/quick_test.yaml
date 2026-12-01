@@ -12,6 +12,8 @@ encoders:
     _target_: cryocast.models.encoders.NaiveLinearEncoder
   sic-ssmis:
     _target_: cryocast.models.encoders.NaiveLinearEncoder
+  sit-cs2smos:
+    _target_: cryocast.models.encoders.NaiveLinearEncoder
 
 processor:
   _target_: cryocast.models.processors.UNetProcessor
@@ -20,6 +22,8 @@ processor:
 
 decoder:
   _target_: cryocast.models.decoders.NaiveLinearDecoder
+
+finaliser:
   mask_type: active
   restrict_range: sigmoid
   skip_connection:
