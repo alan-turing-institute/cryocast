@@ -18,10 +18,12 @@
 | cryocast/cli/evaluate.py                                           |       26 |        3 |     88% | 36-41, 93 |
 | cryocast/cli/feature\_importance.py                                |       15 |        1 |     93% |        26 |
 | cryocast/cli/hydra.py                                              |       29 |        0 |    100% |           |
-| cryocast/cli/main.py                                               |       30 |        1 |     97% |        63 |
+| cryocast/cli/main.py                                               |       41 |        1 |     98% |        77 |
 | cryocast/cli/sweep.py                                              |       98 |        1 |     99% |       230 |
 | cryocast/cli/train.py                                              |       22 |        1 |     95% |        62 |
-| cryocast/compatibility/\_\_init\_\_.py                             |       17 |        0 |    100% |           |
+| cryocast/compatibility/\_\_init\_\_.py                             |        4 |        0 |    100% |           |
+| cryocast/compatibility/anemoi/\_\_init\_\_.py                      |        2 |        0 |    100% |           |
+| cryocast/compatibility/anemoi/patch\_collect\_analytics.py         |        9 |        0 |    100% |           |
 | cryocast/compatibility/lightning/\_\_init\_\_.py                   |        9 |        0 |    100% |           |
 | cryocast/compatibility/lightning/xpu\_accelerator.py               |       72 |       39 |     46% |35-42, 55, 60-62, 77-111, 125-127, 133, 144-147, 152 |
 | cryocast/compatibility/torch/\_\_init\_\_.py                       |        4 |        0 |    100% |           |
@@ -33,7 +35,7 @@
 | cryocast/data/calendar\_day\_climatology.py                        |       40 |        0 |    100% |           |
 | cryocast/data/combined\_dataset.py                                 |       75 |        0 |    100% |           |
 | cryocast/data/common\_data\_module.py                              |      183 |        6 |     97% |267-268, 286-292, 445 |
-| cryocast/data/single\_dataset.py                                   |      169 |        1 |     99% |       351 |
+| cryocast/data/single\_dataset.py                                   |      171 |        1 |     99% |       354 |
 | cryocast/data/variable\_selection.py                               |       50 |        0 |    100% |           |
 | cryocast/exceptions.py                                             |        8 |        0 |    100% |           |
 | cryocast/feature\_importance.py                                    |       26 |        0 |    100% |           |
@@ -187,7 +189,7 @@
 | cryocast/visualisations/media\_publisher.py                        |      115 |        1 |     99% |       182 |
 | cryocast/visualisations/panel\_renderer.py                         |       88 |        2 |     98% |     61-62 |
 | cryocast/visualisations/style\_resolver.py                         |       30 |        0 |    100% |           |
-| **TOTAL**                                                          | **7367** |  **313** | **96%** |           |
+| **TOTAL**                                                          | **7378** |  **313** | **96%** |           |
 
 
 ## Setup coverage badge
