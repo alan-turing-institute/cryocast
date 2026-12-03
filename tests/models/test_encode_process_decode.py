@@ -56,12 +56,20 @@ class _OracleProcessor(BaseProcessor):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(computes_loss_in_latent_space=True, **kwargs)
         self.target: TensorNTCHW | None = None
+        self.has_data: torch.Tensor | None = None
 
     @override
-    def rollout(self, x: TensorNTCHW, y: TensorNTCHW | None = None) -> ProcessorOutput:
+    def rollout(
+        self,
+        x: TensorNTCHW,
+        y: TensorNTCHW | None = None,
+        *,
+        has_data: torch.Tensor | None = None,
+    ) -> ProcessorOutput:
         assert y is not None
         assert y.shape[2] == x.shape[2]
         self.target = y
+        self.has_data = has_data
         return ProcessorOutput(prediction=y.clone(), loss=torch.zeros(()))
 
 
@@ -88,7 +96,13 @@ class _PredictionProcessor(BaseProcessor):
         self.sample_mask: torch.Tensor | None = None
 
     @override
-    def rollout(self, x: TensorNTCHW, y: TensorNTCHW | None = None) -> ProcessorOutput:
+    def rollout(
+        self,
+        x: TensorNTCHW,
+        y: TensorNTCHW | None = None,
+        *,
+        has_data: torch.Tensor | None = None,
+    ) -> ProcessorOutput:
         assert y is not None
         n_steps = self.n_steps or (
             1 if self.use_autoregressive else self.n_forecast_steps
@@ -111,7 +125,13 @@ class _RepeatLastProcessor(BaseProcessor):
         super().__init__(computes_loss_in_latent_space=True, **kwargs)
 
     @override
-    def rollout(self, x: TensorNTCHW, y: TensorNTCHW | None = None) -> ProcessorOutput:
+    def rollout(
+        self,
+        x: TensorNTCHW,
+        y: TensorNTCHW | None = None,
+        *,
+        has_data: torch.Tensor | None = None,
+    ) -> ProcessorOutput:
         return ProcessorOutput(
             prediction=x[:, -1:].repeat(1, self.n_forecast_steps, 1, 1, 1),
             loss=torch.zeros(()),
@@ -534,6 +554,37 @@ class TestEncodeProcessDecode:
 
         with pytest.raises(ValueError, match="needs future inputs"):
             latent_loss_model.training_step(batch, 0)
+
+    def test_filled_future_days_are_passed_per_latent_channel(
+        self, cfg_loss: DictConfig, cfg_metrics: list[dict[str, Any]]
+    ) -> None:
+        """Each input's has_data flags cover all of that input's latent channels."""
+        model = _oracle_model(cfg_loss=cfg_loss, cfg_metrics=cfg_metrics)
+        batch = _oracle_batch()
+        # sic is filled on the second step of sample 0
+        batch["future_sic_has_data"] = torch.tensor([[True, False], [True, True]])
+
+        model.training_step(batch, 0)
+
+        processor = model.processor
+        assert isinstance(processor, _OracleProcessor)
+        # sic has two latent channels
+        expected = torch.ones(2, 2, 2, dtype=torch.bool)
+        expected[0, 1] = False
+        assert processor.has_data is not None
+        assert torch.equal(processor.has_data, expected)
+
+    def test_no_has_data_flags_pass_none(
+        self, cfg_loss: DictConfig, cfg_metrics: list[dict[str, Any]]
+    ) -> None:
+        """Without optional inputs, the processor gets no has_data mask."""
+        model = _oracle_model(cfg_loss=cfg_loss, cfg_metrics=cfg_metrics)
+
+        model.training_step(_oracle_batch(), 0)
+
+        processor = model.processor
+        assert isinstance(processor, _OracleProcessor)
+        assert processor.has_data is None
 
     def test_perfect_latent_forecast_decodes_to_target(
         self, cfg_loss: DictConfig, cfg_metrics: list[dict[str, Any]]
