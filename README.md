@@ -33,7 +33,7 @@
 | cryocast/config/\_\_init\_\_.py                                    |        0 |        0 |    100% |           |
 | cryocast/data/\_\_init\_\_.py                                      |        5 |        0 |    100% |           |
 | cryocast/data/calendar\_day\_climatology.py                        |       40 |        0 |    100% |           |
-| cryocast/data/combined\_dataset.py                                 |       75 |        0 |    100% |           |
+| cryocast/data/combined\_dataset.py                                 |       77 |        0 |    100% |           |
 | cryocast/data/common\_data\_module.py                              |      183 |        6 |     97% |267-268, 286-292, 445 |
 | cryocast/data/single\_dataset.py                                   |      171 |        1 |     99% |       354 |
 | cryocast/data/variable\_selection.py                               |       50 |        0 |    100% |           |
@@ -153,15 +153,15 @@
 | cryocast/models/multistage/processor\_stage.py                     |        5 |        0 |    100% |           |
 | cryocast/models/multistage/training\_stage.py                      |        6 |        0 |    100% |           |
 | cryocast/models/objectives/\_\_init\_\_.py                         |       15 |        0 |    100% |           |
-| cryocast/models/objectives/latent\_objective.py                    |       88 |        2 |     98% |   133-137 |
+| cryocast/models/objectives/latent\_objective.py                    |      102 |        3 |     97% |135-139, 248 |
 | cryocast/models/objectives/physical\_objective.py                  |       10 |        0 |    100% |           |
 | cryocast/models/objectives/training\_objective.py                  |        9 |        0 |    100% |           |
 | cryocast/models/persistence.py                                     |       19 |        0 |    100% |           |
 | cryocast/models/processors/\_\_init\_\_.py                         |        8 |        0 |    100% |           |
 | cryocast/models/processors/base\_processor.py                      |       31 |        0 |    100% |           |
 | cryocast/models/processors/conv\_lstm.py                           |       54 |        0 |    100% |           |
-| cryocast/models/processors/diffusion.py                            |      131 |        0 |    100% |           |
-| cryocast/models/processors/gsta.py                                 |       25 |        8 |     68% |76-77, 79, 109-120 |
+| cryocast/models/processors/diffusion.py                            |      136 |        0 |    100% |           |
+| cryocast/models/processors/gsta.py                                 |       25 |        8 |     68% |76-77, 79, 115-126 |
 | cryocast/models/processors/null.py                                 |       12 |        0 |    100% |           |
 | cryocast/models/processors/unet.py                                 |       55 |        0 |    100% |           |
 | cryocast/models/processors/vit.py                                  |       45 |        4 |     91% |42-43, 103-107 |
@@ -189,7 +189,7 @@
 | cryocast/visualisations/media\_publisher.py                        |      115 |        1 |     99% |       182 |
 | cryocast/visualisations/panel\_renderer.py                         |       88 |        2 |     98% |     61-62 |
 | cryocast/visualisations/style\_resolver.py                         |       30 |        0 |    100% |           |
-| **TOTAL**                                                          | **7378** |  **313** | **96%** |           |
+| **TOTAL**                                                          | **7399** |  **314** | **96%** |           |
 
 
 ## Setup coverage badge
