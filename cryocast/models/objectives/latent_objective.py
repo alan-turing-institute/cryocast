@@ -126,7 +126,9 @@ class LatentObjective(TrainingObjective):
         # Process in latent space, detaching future inputs so that the latent loss
         # cannot decrease by changing its own target.
         processor_output = model.processor.rollout(
-            history_latent, future_latent.detach()
+            history_latent,
+            future_latent.detach(),
+            has_data=self._future_has_data(model, batch),
         )
         # Check that the processor returned a loss
         if (latent_loss := processor_output.loss) is None:
@@ -210,6 +212,48 @@ class LatentObjective(TrainingObjective):
         # the last one until we have the correct number
         steps = torch.arange(model.n_forecast_steps, device=prediction.device)
         return prediction[:, steps.clamp(max=n_steps - 1)], loss
+
+    @staticmethod
+    def _future_has_data(
+        model: "EncodeProcessDecode", batch: dict[str, TensorNTCHW]
+    ) -> torch.Tensor | None:
+        """Return which latent channels have data on each forecast step.
+
+        Inputs with a fill value have a `future_<input>_has_data` entry in the batch.
+        Each one is expanded over the latent channels of that input's encoder, and
+        inputs without it always have data.
+
+        Args:
+            model: The model that owns this objective.
+            batch: Dictionary with an optional `future_<input>_has_data` bool tensor
+                of shape (batch, n_forecast_steps) per input dataset.
+
+        Returns:
+            Bool tensor of shape (batch_size, n_forecast_steps, n_latent_channels_total),
+            or None if no input has a fill value.
+
+        """
+        flags = {
+            encoder.name: batch.get(f"future_{encoder.name}_has_data")
+            for encoder in model.encoders
+        }
+        if all(flag is None for flag in flags.values()):
+            return None
+        batch_size = batch["target"].shape[0]
+        device = batch["target"].device
+        masks = []
+        for encoder in model.encoders:
+            flag = flags[encoder.name]
+            if flag is None:
+                flag = torch.ones(
+                    batch_size, model.n_forecast_steps, dtype=torch.bool, device=device
+                )
+            masks.append(
+                flag.bool()
+                .unsqueeze(-1)
+                .expand(-1, -1, encoder.data_space_out.channels)
+            )
+        return torch.cat(masks, dim=2)
 
     @staticmethod
     def _encode_future_inputs(
