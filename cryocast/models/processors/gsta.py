@@ -17,7 +17,7 @@ numbers of input and output channels.
 import logging
 from typing import Any, ClassVar
 
-from torch import nn
+from torch import Tensor, nn
 from typing_extensions import override
 
 from cryocast.models.common import GatedAttentionBlock
@@ -103,7 +103,13 @@ class GSTAProcessor(BaseProcessor):
         )
 
     @override
-    def rollout(self, x: TensorNTCHW, y: TensorNTCHW | None = None) -> ProcessorOutput:
+    def rollout(
+        self,
+        x: TensorNTCHW,
+        y: TensorNTCHW | None = None,
+        *,
+        has_data: Tensor | None = None,
+    ) -> ProcessorOutput:
         """Rollout the processor over a window of history/forecast timesteps."""
         # Get the initial shape of the input tensor
         n, _, c, h, w = x.shape
