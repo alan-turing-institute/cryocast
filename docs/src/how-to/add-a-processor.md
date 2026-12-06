@@ -21,7 +21,7 @@ Implement one of these two methods:
 | Method | Signature | When to implement it |
 |--------|-----------|----------------------|
 | `forward` | `(x: TensorNCHW) -> TensorNCHW` | The processor predicts one step at a time, with the same logic in training and inference. |
-| `rollout` | `(x: TensorNTCHW, y: TensorNTCHW \| None = None) -> ProcessorOutput` | The processor needs the full time dimension, or it does different operations in training and inference. |
+| `rollout` | `(x: TensorNTCHW, y: TensorNTCHW \| None = None, *, has_data: Tensor \| None = None) -> ProcessorOutput` | The processor needs the full time dimension, or it does different operations in training and inference. |
 
 The default `rollout` keeps a window of the `n_history_steps` most recent steps.
 For each forecast step, it joins the window on the channel dimension and calls `forward`.
@@ -87,7 +87,13 @@ class MyDiffusionProcessor(BaseProcessor):
         super().__init__(computes_loss_in_latent_space=True, **kwargs)
 
     @override
-    def rollout(self, x: TensorNTCHW, y: TensorNTCHW | None = None) -> ProcessorOutput:
+    def rollout(
+        self,
+        x: TensorNTCHW,
+        y: TensorNTCHW | None = None,
+        *,
+        has_data: Tensor | None = None,
+    ) -> ProcessorOutput:
         if y is not None:
             # Training: return the prediction and the latent loss
             prediction, loss = self._training(x, y)
