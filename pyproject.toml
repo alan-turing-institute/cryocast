@@ -65,7 +65,7 @@ dev = [
     "pytest-cov==7.1.0",
     "pytest-xdist==3.8.0",
     "types-cachetools==7.0.0.20260713",
-    "types-pyyaml==6.0.12.20260906",
+    "types-pyyaml==6.0.12.20261122",
 ]
 docs = [
     "mkdocstrings-python==2.0.10",
