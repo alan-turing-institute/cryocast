@@ -99,7 +99,13 @@ class ConvLSTMProcessor(BaseProcessor):
         return next_states
 
     @override
-    def rollout(self, x: TensorNTCHW, y: TensorNTCHW | None = None) -> ProcessorOutput:
+    def rollout(
+        self,
+        x: TensorNTCHW,
+        y: TensorNTCHW | None = None,
+        *,
+        has_data: Tensor | None = None,
+    ) -> ProcessorOutput:
         """Consume history and autoregressively forecast future latent frames."""
         # Initialise hidden states with zeros for every layer
         current: TensorNCHW = x[:, 0]
