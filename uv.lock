@@ -260,7 +260,7 @@ wheels = [
 
 [[package]]
 name = "anemoi-transform"
-version = "0.5.1"
+version = "0.5.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anemoi-utils" },
@@ -273,9 +273,9 @@ dependencies = [
     { name = "pandas" },
     { name = "pyproj" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/da/cd/a6cff299bae0edf24f00637ec37b411419b24819717e35ce7d73e7cc36a1/anemoi_transform-0.5.1.tar.gz", hash = "sha256:3982584fc7749ac47524924e1e454a7e00e937c49549e79573d0ef11623c2c72", size = 218548, upload-time = "2026-10-16T08:25:24.649Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/20/a8/647b1dc84068b53f23c066f627ad67c182110a449c5a917dc7f48a9a0ef1/anemoi_transform-0.5.2.tar.gz", hash = "sha256:45a76dad20dcc8d84c52531e2b0b15fcde5199f7601922462c3ba884ccd90788", size = 231065, upload-time = "2026-11-26T10:30:33.255Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/b4/7a/34d7bbe9073ce6ac518cd67c687909ba2fe2ef687a870e3ad16829af8089/anemoi_transform-0.5.1-py3-none-any.whl", hash = "sha256:1e6f40221f14f2b5e8ea1d9ceb7c2ad925b14a299f6c46c116ff8dc9b55a6c80", size = 171195, upload-time = "2026-10-16T08:25:23.189Z" },
+    { url = "https://files.pythonhosted.org/packages/92/25/a1d11801361d092cc1406af5be4238f0b0a4d9e3baed5f857d4d8c6336d3/anemoi_transform-0.5.2-py3-none-any.whl", hash = "sha256:35a2da14840434934cc662e00b76118542da716a9ed9d597c25ca93bb92059c3", size = 173276, upload-time = "2026-11-26T10:30:32.179Z" },
 ]
 
 [[package]]
@@ -1522,7 +1522,7 @@ notebooks = [
 [package.metadata]
 requires-dist = [
     { name = "anemoi-datasets", specifier = "==0.5.50" },
-    { name = "anemoi-transform", specifier = "==0.5.1" },
+    { name = "anemoi-transform", specifier = "==0.5.2" },
     { name = "anemoi-utils", specifier = "==0.5.14" },
     { name = "argopy", specifier = "==1.5.0" },
     { name = "cdsapi", specifier = "==0.7.7" },
