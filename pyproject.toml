@@ -74,7 +74,7 @@ docs = [
 notebooks = [
     "cartopy==0.26.0",
     "cmocean==4.0.3",
-    "dask==2026.8.0",
+    "dask==2026.11.0",
     "ipython==9.18.1",
     "jupyter==1.1.1",
     "s2sphere==0.2.5",
