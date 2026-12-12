@@ -18,6 +18,16 @@ repos:
         args: ["--pytest-test-first"]
       - id: trailing-whitespace
 
+  - repo: https://github.com/srstevenson/nb-clean
+    rev: "v6.0.0"
+    hooks:
+      # Strip outputs, execution counts and transient metadata from notebooks.
+      # Outputs can carry data, and they are why four notebooks held 25MB
+      # between them; the per-machine `language_info.version` is why the three
+      # without outputs were dirty too.
+      - id: nb-clean
+        args: ["--remove-empty-cells"]
+
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: "v0.17.6"
     hooks:
