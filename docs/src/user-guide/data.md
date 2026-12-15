@@ -40,7 +40,7 @@ They contain these [variables](https://osisaf-hl.met.no/sites/osisaf-hl/files/us
 | `status_flag` | The type of the predominant surface |
 | `total_standard_uncertainty` | The uncertainty of the sea-ice concentration |
 
-OSI SAF also has products with a higher resolution, for example 10 km. CryoCast does not use them.
+OSI SAF also has products with a higher resolution, for example 10 km. CryoCast does not currently use them.
 
 ## ERA5 data
 
@@ -49,8 +49,8 @@ The data has a resolution of 0.25 degrees. CryoCast reprojects it onto the 25 km
 
 The full datasets are:
 
-- `cryocast/config/data/datasets/full_weathernorth_era5_25p0km_1979_2025_24h_v3.yaml`
-- `cryocast/config/data/datasets/full_weathersouth_era5_25p0km_1979_2025_24h_v3.yaml`
+- `cryocast/config/data/datasets/full_weathernorth_era5_25p0km_1979_2025_24h_v4.yaml`
+- `cryocast/config/data/datasets/full_weathersouth_era5_25p0km_1979_2025_24h_v4.yaml`
 
 They contain these [variables](https://codes.ecmwf.int/grib/param-db?encoding=grib2&ordering=id&limit=20&page=1):
 
@@ -66,6 +66,12 @@ They contain these [variables](https://codes.ecmwf.int/grib/param-db?encoding=gr
 | `u`, `v` | Wind components | Pressure level |
 | `cos_julian_day`, `sin_julian_day` | The encoded day of the year | Forcing. Anemoi calculates it |
 | `insolation` | Solar radiation at the top of the atmosphere | Forcing. Anemoi calculates it |
+
+ERA5 provides wind as eastward and northward components. After reprojection, the
+`rotate-winds-polar` filter rotates each pair onto the x and y axes of the EASE2 grid,
+so in these datasets `10u`/`u` are the grid-x and `10v`/`v` the grid-y components.
+The rotation angle at each grid cell is its longitude (north) or minus its longitude
+(south); wind speed is unchanged.
 
 ## Argo float data
 
