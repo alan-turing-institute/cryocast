@@ -46,8 +46,11 @@ jobs:
       # For security reasons, PRs created from forks cannot generate PR comments directly
       # (see https://securitylab.github.com/research/github-actions-preventing-pwn-requests/).
       # Instead we need to trigger another workflow after this one completes.
+      # Only run for one Python version: on pushes to main every matrix job would
+      # otherwise push to the coverage data branch concurrently and race.
       - name: Generate test coverage comment
         id: coverage_comment
+        if: matrix.python-version == '3.14'
         uses: py-cov-action/python-coverage-comment-action@v3
         with:
           GITHUB_TOKEN: ${{ github.token }}
