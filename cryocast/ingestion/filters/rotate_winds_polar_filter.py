@@ -11,6 +11,7 @@ from anemoi.transform.filters.fields.matching import (
 )
 from numpy.typing import NDArray
 from pyproj import Proj
+from typing_extensions import override
 
 from .reproject_filter import grid_key
 
@@ -116,12 +117,14 @@ class RotateWindsPolarFilter(MatchingFieldsFilter):
             u * sin + v * cos, template=y_wind, param=y_wind.metadata("param")
         )
 
+    @override
     def forward_transform(
         self, x_wind: ekd.Field, y_wind: ekd.Field
     ) -> Iterator[ekd.Field]:
         """Rotate eastward/northward components onto the grid's x/y axes."""
         return self.rotate(x_wind, y_wind, self.convergence(x_wind))
 
+    @override
     def backward_transform(
         self, x_wind: ekd.Field, y_wind: ekd.Field
     ) -> Iterator[ekd.Field]:
