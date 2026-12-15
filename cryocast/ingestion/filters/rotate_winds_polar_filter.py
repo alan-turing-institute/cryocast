@@ -47,14 +47,10 @@ class RotateWindsPolarFilter(MatchingFieldsFilter):
     def __init__(self, *, x_wind: str, y_wind: str, crs: str) -> None:
         """Initialise the filter.
 
-        Parameters
-        ----------
-        x_wind : str
-            Parameter name of the eastward wind component, e.g. "10u".
-        y_wind : str
-            Parameter name of the northward wind component, e.g. "10v".
-        crs : str
-            CRS of the grid the fields are on, e.g. "EPSG:6931".
+        Args:
+            x_wind: Parameter name of the eastward wind component, e.g. "10u".
+            y_wind: Parameter name of the northward wind component, e.g. "10v".
+            crs: CRS of the grid the fields are on, e.g. "EPSG:6931".
 
         """
         # x_wind and y_wind must be explicit parameters: MatchingFieldsFilter checks
@@ -67,14 +63,10 @@ class RotateWindsPolarFilter(MatchingFieldsFilter):
     def convergence(self, field: ekd.Field) -> NDArray[np.float64]:
         """Return the grid convergence angle in radians at each point of the field.
 
-        Parameters
-        ----------
-        field : ekd.Field
-            A field on the grid of interest.
+        Args:
+            field: A field on the grid of interest.
 
-        Returns
-        -------
-        NDArray[np.float64]
+        Returns:
             Angle from true north to grid north at each point, with the field's shape.
 
         """
@@ -92,18 +84,12 @@ class RotateWindsPolarFilter(MatchingFieldsFilter):
     ) -> Iterator[ekd.Field]:
         """Rotate a pair of wind component fields anticlockwise by `angle`.
 
-        Parameters
-        ----------
-        x_wind : ekd.Field
-            The x wind component field.
-        y_wind : ekd.Field
-            The y wind component field, on the same grid as `x_wind`.
-        angle : NDArray[np.float64]
-            Rotation angle in radians at each point, with the fields' shape.
+        Args:
+            x_wind: The x wind component field.
+            y_wind: The y wind component field, on the same grid as `x_wind`.
+            angle: Rotation angle in radians at each point, with the fields' shape.
 
-        Yields
-        ------
-        ekd.Field
+        Yields:
             The rotated x and y wind component fields, with the input fields' shape.
 
         """
