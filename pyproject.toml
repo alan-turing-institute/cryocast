@@ -44,7 +44,7 @@ dependencies = [
     "pillow==13.0.0",
     "pydantic==2.14.3",
     "pyproj==3.7.2",
-    "pyyaml==6.0.3",
+    "pyyaml==6.0.4",
     "scikit-learn==1.9.1",
     "torch==2.14.1",
     "torchmetrics==1.9.0",
