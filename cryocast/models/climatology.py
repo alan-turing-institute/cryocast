@@ -2,6 +2,7 @@ from typing import Any
 
 from lightning.pytorch.utilities.types import OptimizerLRScheduler
 from torch import nn
+from typing_extensions import override
 
 from cryocast.types import TensorNTCHW
 
@@ -25,10 +26,12 @@ class Climatology(BaseModel):
         self.automatic_optimization = False
         self.model = nn.Identity()
 
+    @override
     def configure_optimizers(self) -> OptimizerLRScheduler:
         """Climatology model does not need an optimizer."""
         return None
 
+    @override
     def forward(self, inputs: dict[str, TensorNTCHW]) -> TensorNTCHW:
         """Forward step of the model.
 

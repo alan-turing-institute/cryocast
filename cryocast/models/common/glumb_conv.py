@@ -4,6 +4,7 @@ from typing import Any
 
 import torch
 from torch import Tensor, nn
+from typing_extensions import override
 
 
 class GLUMBConv(nn.Module):
@@ -58,6 +59,7 @@ class GLUMBConv(nn.Module):
             hidden_channels, channels, kernel_size=1, bias=False
         )
 
+    @override
     def forward(self, x: Tensor) -> Tensor:
         """Apply the inverted-bottleneck GLU feed-forward block to x."""
         residual = x if self.residual_connection else None

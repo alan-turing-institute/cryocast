@@ -1,4 +1,5 @@
 from torch import Tensor, nn
+from typing_extensions import override
 
 
 class ChannelNorm2D(nn.Module):
@@ -9,6 +10,7 @@ class ChannelNorm2D(nn.Module):
         super().__init__()
         self.norm = nn.LayerNorm(channels, elementwise_affine=False)
 
+    @override
     def forward(self, x: Tensor) -> Tensor:
         c_dim = x.ndim - 3  # handle both NCHW and NTCHW cases
         return self.norm(x.movedim(c_dim, -1)).movedim(-1, c_dim)

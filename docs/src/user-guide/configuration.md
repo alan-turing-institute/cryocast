@@ -1,9 +1,12 @@
 # Configuration
 
+CryoCast uses [Hydra](https://hydra.cc/) configs in `cryocast/config/`.
+All commands start from `base.yaml`. The [reference configuration](../api/config.md) shows the full default config.
+
 ## Your local config file
 
-Create a file in `cryocast/config` named `<chosen-name>.local.yaml`.
-Local config files should inherit from `base.yaml` and override only what you need:
+Make a file `cryocast/config/<name>.local.yaml`. Git ignores files with the `.local.yaml` suffix.
+Inherit from `base` and change only the values that you need:
 
 ```yaml
 defaults:
@@ -13,17 +16,45 @@ defaults:
 base_path: /local/path/to/my/data
 ```
 
-Run any command with your config using:
+Give the name of your config to each command. Include `.local` and do not include `.yaml`:
 
 ```bash
-uv run cryocast <command> --config-name <your local config>.local
+uv run cryocast <command> --config-name <name>.local
 ```
 
-This uses the default model setup (rescaling encoder, small UNet, rescaling decoder), which is sufficient for quick tests but not for larger training runs.
+Without `--config-name`, commands use `sample.yaml`.
 
-### Overriding model parameters
+You can also change values on the command line:
 
-To switch to a different named model config or override specific parameters:
+```bash
+uv run cryocast <command> ++base_path=/local/path/to/my/data
+```
+
+## Config groups
+
+`base.yaml` selects one option from each config group. Each option is a YAML file in `cryocast/config/<group>/`.
+
+| Group | Default | Contents |
+| --- | --- | --- |
+| `data` | `sample_south` | The datasets and the train/validation/test split |
+| `variables` | `sic-osisaf` | The input and target variables |
+| `window` | `forecast-3-history-2` | The number of history steps and lead times. Refer to [Forecast rollout](forecast-rollout.md) |
+| `model` | `quick_test` | The model architecture |
+| `loss` | `amse` | The loss function. Refer to [Loss functions](loss-functions.md) |
+| `train` | `default` | The trainer, optimiser and scheduler |
+| `evaluate` | `default` | The evaluation callbacks |
+| `reporting` | `default` | The loggers and metrics |
+| `random` | `default` | The random seed and the deterministic mode |
+| `platform` | `default` | The `base_path` for the platform |
+
+To select a different option, put an override in your local config, or give `<group>=<option>` on the command line.
+
+## Models
+
+The `quick_test` model has naive linear encoders, a small UNet processor and a naive linear decoder.
+Use it only for quick tests.
+
+To use a different model, override the `model` group. You can also change model parameters:
 
 ```yaml
 defaults:
@@ -38,60 +69,74 @@ model:
 base_path: /local/path/to/my/data
 ```
 
-You can also override individual options at the command line without a config file:
+The configs in `cryocast/config/baseline/` set all the options for one model.
+For example, `baseline/persistence` and `baseline/climatology` set the `train` and `model` groups for the persistence and climatology baselines:
 
 ```bash
-uv run cryocast <command> ++base_path=/local/path/to/my/data
+uv run cryocast train --config-name baseline/persistence
 ```
 
-!!! warning
-    `baseline/00_persistence.yaml` overrides the options in `base.yaml` needed to run the `persistence` model. `baseline/00_climatology.yaml` does the same for the `climatology` baseline model, which predicts the calendar-day-mean (climatology) field for each forecast step.
+## Platforms
 
-## HPC systems
+The `platform` group sets `base_path` to the shared data directory on each system.
 
-For shared HPC systems (Baskerville, Isambard-AI, or JASMIN), add the matching `platform` override, which sets the pre-downloaded data path and the right GPU accelerator:
+| Platform | `base_path` |
+| --- | --- |
+| `default` | `../base` |
+| `azure` | `/srv/cryocast/` |
+| `baskerville` | `/bask/projects/v/vjgo8416-ice-frcst/shared/base/` |
+| `isambardai` | `/projects/public/u6iz/shared/base/` |
+| `jasmin` | `/gws/ssde/j25b/turing_environment/projects/cryocast/` |
+| `spark` | `/srv/cryocast/` |
+
+For example, to use the full Arctic datasets on Isambard-AI:
 
 ```bash
-uv run cryocast <command> --config-name <your local config>.local platform=isambardai data=full_north  # or platform=baskerville, or platform=jasmin
+uv run cryocast <command> --config-name <name>.local platform=isambardai data=full_north
 ```
 
 ## Datasets
 
-### Selecting a dataset
+The `data` group selects the datasets and the split.
 
-The default dataset group is controlled by the `data` key, which defaults to `sample` in `base.yaml` (i.e. `data/sample.yaml`).
-To understand how dataset properties are encoded in dataset names, see `data/datasets/naming_convention.txt`.
-To define a custom set of datasets, create `data/my_datasets.local.yaml`:
+| Option | Datasets |
+| --- | --- |
+| `sample_south` | Antarctic samples of Argo, OSI SAF and ERA5 data, 2020 to 2024 |
+| `sample_north` | Arctic samples of Argo, OSI SAF and ERA5 data, 2020 to 2024 |
+| `full_south` | Antarctic Argo, OSI SAF and ERA5 data, full period |
+| `full_north` | Arctic Argo, OSI SAF and ERA5 data, full period |
+| `synthetic` | A synthetic global dataset |
+| `demo`, `nbsample` | Small datasets for the demo and the notebooks |
+
+Each dataset has a file in `cryocast/config/data/datasets/`.
+The dataset name encodes its properties. Refer to `cryocast/config/data/datasets/naming_convention.txt`.
+
+To use a different set of datasets, make a file `cryocast/config/data/<name>.local.yaml`:
 
 ```yaml
 defaults:
+  - allow_missing: default
   - datasets:
-    - samp_sicsouth_osisaf_25p0km_2017_2019_24h_v2
-    - samp_weathersouth_era5_0p5_2017_2019_24h_v2
+    - samp_floatsouth_argo_25p0km_2020_2024_24h_v3
+    - samp_sicsouth_osisaf_25p0km_2020_2024_24h_v1
+    - samp_weathersouth_era5_25p0km_2020_2024_24h_v4
   - split: sample_dataset
   - _self_
 ```
 
-Then reference it from your main config:
+Then select it in your local config:
 
 ```yaml
 defaults:
-  - <the base config file you are using>
-  - override /data: my_datasets.local
+  - base
+  - override /data: <name>.local
   - _self_
 ```
 
-And run with:
+## Variables
 
-```bash
-uv run cryocast train --config-name my_local_config
-```
-
-### Selecting input and target variables
-
-The set of variables used as input and target are controlled by the `variables` config key.
-For each input dataset group (as defined by the `group_as` key in `datasets`) you should define the set of variables from that dataset that you want to use.
-The same logic applies to the target variables, as shown in this example
+The `variables` group selects the input and target variables.
+Give the variables for each dataset group. The `group_as` key in each dataset file sets its dataset group.
 
 ```yaml
 variables:
@@ -106,22 +151,8 @@ variables:
       - ice_conc
 ```
 
-!!! note
-    We currently enforce that the target variables must also be input variables.
-    This requirement may be relaxed in future.
+The rules are:
 
-An empty list of target variables (e.g. `sic-osisaf: []`) selects every input variable in that dataset group.
-
-### Generating Argo float missing dates
-
-Some dates have no Argo float data. When specifying a new Argo float dataset for the first time it is necessary to generate a list of missing dates for a dataset. This can be done as follows:
-
-1. Add `ignore_missing_dates: true` to the relevant dataset file.
-2. Delete any previously downloaded version of the dataset.
-3. Run:
-
-```bash
-uv run cryocast datasets create --config-name <config that requires this dataset>
-```
-
-This downloads the full dataset, skipping exceptions from missing dates, and prints the missing dates at the end of each data group.
+- Each input group must be a dataset group in the `data` config.
+- Each target variable must also be an input variable.
+- An empty target list (for example `sic-osisaf: []`) selects all the input variables in that group.

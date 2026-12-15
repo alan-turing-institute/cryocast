@@ -1,5 +1,6 @@
 import torch
 from torchmetrics import Metric
+from typing_extensions import override
 
 from .helpers import AccumulatorMixin, LandMaskMixin
 
@@ -38,7 +39,8 @@ class BaseDailyMetric(LandMaskMixin, AccumulatorMixin, Metric):
             dist_reduce_fx="sum",
         )
 
-    def update(self, preds: torch.Tensor, target: torch.Tensor) -> None:  # type: ignore[override]
+    @override
+    def update(self, preds: torch.Tensor, target: torch.Tensor) -> None:
         """Update metric state with a new batch.
 
         Subclasses must implement ``_compute_batch_stats()`` to return
@@ -59,6 +61,7 @@ class BaseDailyMetric(LandMaskMixin, AccumulatorMixin, Metric):
         self._accumulate("sum_errors", batch_sum_errors)
         self._accumulate("count", batch_count)
 
+    @override
     def compute(self) -> torch.Tensor:
         """Compute metric per lead time from accumulated sufficient statistics."""
         if self.count.numel() == 0:

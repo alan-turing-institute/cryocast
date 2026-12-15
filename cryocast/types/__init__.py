@@ -10,11 +10,14 @@ from .annotations import (
 )
 from .complex_datatypes import (
     ColourScale,
+    DataContext,
     DataSpace,
     Metadata,
     ModelStepOutput,
     PlotSpec,
+    RolloutStrategy,
     Timespan,
+    TrainingContext,
 )
 from .constants import (
     CF_VARIABLE_ATTRIBUTES,
@@ -31,9 +34,11 @@ from .enums import (
     MaskType,
     RangeRestriction,
     RolloutSpace,
+    SkipAnchorType,
     SkipConnectionType,
 )
 from .protocols import (
+    SupportsDataContext,
     SupportsImageLogging,
     SupportsMetadataFromDataset,
     SupportsPerLeadTimeLoss,
@@ -71,6 +76,7 @@ __all__ = [
     "ArrayTHW",
     "BetaSchedule",
     "ColourScale",
+    "DataContext",
     "DataSpace",
     "DataloaderArgs",
     "DiffMode",
@@ -82,7 +88,10 @@ __all__ = [
     "ProcessorOutput",
     "RangeRestriction",
     "RolloutSpace",
+    "RolloutStrategy",
+    "SkipAnchorType",
     "SkipConnectionType",
+    "SupportsDataContext",
     "SupportsImageLogging",
     "SupportsMetadataFromDataset",
     "SupportsPerLeadTimeLoss",
@@ -90,4 +99,5 @@ __all__ = [
     "TensorNCHW",
     "TensorNTCHW",
     "Timespan",
+    "TrainingContext",
 ]

@@ -1,5 +1,6 @@
 import torch
 from torch import Tensor, nn
+from typing_extensions import override
 
 
 class GatedAttention(nn.Module):
@@ -45,6 +46,7 @@ class GatedAttention(nn.Module):
         self.expand = nn.Conv2d(channels, 2 * channels, kernel_size=1)
         self.proj_out = nn.Conv2d(channels, channels, kernel_size=1)
 
+    @override
     def forward(self, x: Tensor) -> Tensor:
         value, gate = self.expand(self.attend(x)).chunk(2, dim=1)
         return x + self.proj_out(value * gate.sigmoid())
@@ -135,6 +137,7 @@ class GatedAttentionBlock(nn.Module):
         scale = layer_scale[:, None, None]
         return x + self._drop_path(scale * block(norm(x)))
 
+    @override
     def forward(self, x: Tensor) -> Tensor:
         x = self._residual(x, self.norm1, self.attn, self.layer_scale_1)
         x = self._residual(x, self.norm2, self.mlp, self.layer_scale_2)

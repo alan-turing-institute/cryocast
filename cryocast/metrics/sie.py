@@ -1,4 +1,5 @@
 import torch
+from typing_extensions import override
 
 from cryocast.types import SEA_ICE_THRESHOLD
 
@@ -13,6 +14,7 @@ class SeaIceExtentErrorPerForecastDay(MeanIceAreaMetric):
     a concentration greater than the threshold value.
     """
 
+    @override
     def _batch_error(self, preds: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
         preds_extent = preds > SEA_ICE_THRESHOLD
         target_extent = target > SEA_ICE_THRESHOLD

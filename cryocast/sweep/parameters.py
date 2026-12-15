@@ -2,6 +2,7 @@ from abc import ABC, abstractmethod
 from typing import Any, cast
 
 from optuna import Trial
+from typing_extensions import override
 
 
 class Parameter(ABC):
@@ -63,6 +64,7 @@ class IntParameter(Parameter):
         self.step = step
 
     @classmethod
+    @override
     def from_spec(cls, name: str, spec: dict[str, Any]) -> "IntParameter":
         return cls(
             name,
@@ -72,14 +74,17 @@ class IntParameter(Parameter):
             step=spec.get("step", 1),
         )
 
+    @override
     def suggest(self, trial: Trial) -> int:
         return trial.suggest_int(
             self.name, self.low, self.high, log=self.log, step=self.step
         )
 
+    @override
     def probe_value(self) -> int:
         return self.low
 
+    @override
     def sweep_cfg(self) -> dict[str, dict[str, Any]]:
         cfg: dict[str, Any] = {"min": self.low, "max": self.high}
         if self.log:
@@ -116,6 +121,7 @@ class FloatParameter(Parameter):
         self.step = step
 
     @classmethod
+    @override
     def from_spec(cls, name: str, spec: dict[str, Any]) -> "FloatParameter":
         return cls(
             name,
@@ -125,14 +131,17 @@ class FloatParameter(Parameter):
             step=spec.get("step"),
         )
 
+    @override
     def suggest(self, trial: Trial) -> float:
         return trial.suggest_float(
             self.name, self.low, self.high, log=self.log, step=self.step
         )
 
+    @override
     def probe_value(self) -> float:
         return self.low
 
+    @override
     def sweep_cfg(self) -> dict[str, dict[str, Any]]:
         cfg: dict[str, Any] = {"min": self.low, "max": self.high}
         if self.log:
@@ -154,17 +163,21 @@ class CategoricalParameter(Parameter):
         self.choices = choices
 
     @classmethod
+    @override
     def from_spec(cls, name: str, spec: dict[str, Any]) -> "CategoricalParameter":
         return cls(name, spec["choices"])
 
+    @override
     def suggest(self, trial: Trial) -> int | float | str:
         return cast(
             "int | float | str", trial.suggest_categorical(self.name, self.choices)
         )
 
+    @override
     def probe_value(self) -> int | float | str:
         return self.choices[0]
 
+    @override
     def sweep_cfg(self) -> dict[str, dict[str, Any]]:
         return {self.sanitised_name: {"values": self.choices}}
 

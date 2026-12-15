@@ -5,6 +5,7 @@ from typing import Any
 import numpy as np
 import torch
 from torch import nn
+from typing_extensions import override
 
 from cryocast.geotools import nearest_neighbour_indices
 from cryocast.types import ArrayHWV, DataSpace, TensorNCHW
@@ -99,6 +100,7 @@ class ReprojectionEncoder(BaseEncoder):
             torch.tensor(nn_indices_w, dtype=torch.long, device=device),
         )
 
+    @override
     def forward(self, x: TensorNCHW) -> TensorNCHW:
         """Forward step: encode input space into latent space by splitting into patches.
 

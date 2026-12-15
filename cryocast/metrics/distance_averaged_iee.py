@@ -1,4 +1,5 @@
 import torch
+from typing_extensions import override
 
 from cryocast.types import SEA_ICE_THRESHOLD
 
@@ -55,6 +56,7 @@ class DistanceAveragedIceEdgeErrorPerForecastDay(BaseIceAreaMetric):
             dist_reduce_fx="sum",
         )
 
+    @override
     def update(
         self,
         preds: torch.Tensor,
@@ -96,6 +98,7 @@ class DistanceAveragedIceEdgeErrorPerForecastDay(BaseIceAreaMetric):
         self._accumulate("sum_mismatch_area", mismatch_area)
         self._accumulate("sum_edge_length", edge_length)
 
+    @override
     def compute(self) -> torch.Tensor:
         """Compute the final DIIEE (average ice-edge displacement, in km) per lead time."""
         if self.sum_mismatch_area.numel() == 0:

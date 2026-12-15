@@ -12,6 +12,7 @@ from anemoi.transform.fields import (
 )
 from anemoi.transform.filter import Filter
 from earthkit.data import Field
+from typing_extensions import override
 
 from cryocast.geotools import (
     GeographicField,
@@ -110,6 +111,7 @@ class ReprojectFilter(Filter):
 
         return ReprojectFilter.nn_indices_cached[key]
 
+    @override
     def forward(self, data: ekd.FieldList | pd.DataFrame) -> ekd.FieldList:
         """Apply the forward regridding transformation.
 

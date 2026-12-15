@@ -1,3 +1,4 @@
+import copy
 from pathlib import Path
 
 import numpy as np
@@ -9,6 +10,7 @@ from cryocast.models.common import (
     ConvBlockUpsample,
     ConvLSTMCell,
     ConvNormActUpsample,
+    Freezable,
     LiteMLA,
     Mask,
     NormalisedFold,
@@ -16,12 +18,13 @@ from cryocast.models.common import (
     ResidualDownsample,
     ResidualUpsample,
     RestrictRange,
+    checkpointed_chunks,
 )
 from cryocast.models.common.gated_attention import GatedAttention, GatedAttentionBlock
 from cryocast.types import RangeRestriction
 
 
-class TestChannelAdapt:
+class TestChannelAdaptor:
     def test_identity_when_equal(self) -> None:
         x = torch.randn(2, 5, 3, 3)
         assert torch.equal(ChannelAdaptor(5, 5)(x), x)
@@ -55,6 +58,41 @@ class TestChannelAdapt:
         assert y.shape == (2, out_channels, 4, 4)
 
 
+class TestCheckpointedChunks:
+    @pytest.mark.parametrize(
+        "test_chunk_size", [1, 3, 10], ids=["chunk1", "chunk3", "chunk10"]
+    )
+    @pytest.mark.parametrize("test_grad", [True, False], ids=["grad", "no_grad"])
+    def test_matches_unchunked(self, test_chunk_size: int, *, test_grad: bool) -> None:
+        torch.manual_seed(0)
+        module = torch.nn.Sequential(
+            torch.nn.Conv2d(2, 4, kernel_size=3, padding=1),
+            torch.nn.GroupNorm(2, 4),
+            torch.nn.ReLU(),
+            torch.nn.Conv2d(4, 3, kernel_size=3, padding=1),
+        )
+        frames = torch.randn(6, 2, 8, 8)
+
+        def output_and_grads(
+            chunk_size: int | None,
+        ) -> tuple[torch.Tensor, list[torch.Tensor | None]]:
+            module.zero_grad(set_to_none=True)
+            with torch.set_grad_enabled(test_grad):
+                output = checkpointed_chunks(module, frames, chunk_size)
+            if not test_grad:
+                return output, []
+            output.square().sum().backward()
+            return output, [p.grad for p in module.parameters()]
+
+        expected, expected_grads = output_and_grads(None)
+        result, result_grads = output_and_grads(test_chunk_size)
+
+        torch.testing.assert_close(result, expected)
+        # Checkpointed chunks add per-frame gradients in a different order
+        for grad, expected_grad in zip(result_grads, expected_grads, strict=True):
+            torch.testing.assert_close(grad, expected_grad, rtol=1e-4, atol=1e-4)
+
+
 class TestConvBlockUpsample:
     @pytest.mark.parametrize("kernel_size", [2, 3, 4, 5], ids=lambda k: f"k{k}")
     @pytest.mark.parametrize("in_channels", [4, 16], ids=lambda c: f"in{c}")
@@ -68,6 +106,69 @@ class TestConvBlockUpsample:
         x = torch.zeros(1, in_channels, height, width)
         y = layer(x)
         assert y.shape == (1, in_channels // 2, height * 2, width * 2)
+
+
+class _FreezableBlock(Freezable):
+    """Freezable module with a child module, to test that train() reaches children."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.linear = torch.nn.Linear(2, 2)
+        self.dropout = torch.nn.Dropout(0.5)
+
+
+class TestFreezable:
+    def test_not_frozen_by_default(self) -> None:
+        block = _FreezableBlock()
+        assert not block.frozen
+        assert all(p.requires_grad for p in block.parameters())
+        block.eval()
+        assert not any(m.training for m in block.modules())
+        block.train()
+        assert all(m.training for m in block.modules())
+
+    def test_freeze_reaches_children(self) -> None:
+        parent = _FreezableBlock()
+        child = _FreezableBlock()
+        parent.add_module("child", child)
+
+        assert parent.freeze() is parent
+        parent.train()
+
+        assert parent.frozen
+        assert child.frozen
+        assert not any(p.requires_grad for p in parent.parameters())
+        assert not any(m.training for m in parent.modules())
+
+    def test_unfreeze_reaches_children(self) -> None:
+        parent = _FreezableBlock()
+        child = _FreezableBlock()
+        parent.add_module("child", child)
+        parent.freeze()
+
+        assert parent.unfreeze() is parent
+        parent.train()
+
+        assert not parent.frozen
+        assert not child.frozen
+        assert all(p.requires_grad for p in parent.parameters())
+        assert all(m.training for m in parent.modules())
+
+    def test_frozen_child_stays_in_eval_mode_when_parent_trains(self) -> None:
+        parent = torch.nn.ModuleDict(
+            {"frozen": _FreezableBlock().freeze(), "trainable": _FreezableBlock()}
+        )
+        parent.eval()
+        parent.train()
+        assert parent.training
+        assert not any(m.training for m in parent["frozen"].modules())
+        assert all(m.training for m in parent["trainable"].modules())
+
+    def test_frozen_survives_deepcopy(self) -> None:
+        block = copy.deepcopy(_FreezableBlock().freeze())
+        block.train()
+        assert block.frozen
+        assert not block.training
 
 
 class TestConvLSTMCell:
@@ -262,9 +363,12 @@ class TestResBlock:
         assert x.grad is not None
         assert torch.isfinite(x.grad).all()
         assert not torch.equal(x.grad, torch.zeros_like(x.grad))
-        for name, param in block.named_parameters():
-            assert param.grad is not None, f"{name} did not receive a gradient"
-            assert torch.isfinite(param.grad).all(), f"{name} has a non-finite gradient"
+        bad_gradients = [
+            name
+            for name, param in block.named_parameters()
+            if param.grad is None or not torch.isfinite(param.grad).all()
+        ]
+        assert not bad_gradients
 
 
 class TestResidualResample:

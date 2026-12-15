@@ -1,5 +1,6 @@
 import torch
 from torchmetrics import Metric
+from typing_extensions import override
 
 from cryocast.types import SEA_ICE_THRESHOLD
 
@@ -38,6 +39,7 @@ class IceNetAccuracyPerForecastDay(
             dist_reduce_fx="sum",
         )
 
+    @override
     def update(
         self,
         preds: torch.Tensor,
@@ -60,6 +62,7 @@ class IceNetAccuracyPerForecastDay(
         possible_score = torch.sum(sample_weight_, dim=[0, 2, 3, 4])
         self._accumulate("possible_score", possible_score)
 
+    @override
     def compute(self) -> torch.Tensor:
         """Compute the final accuracy metric as a percentage at each leadtime."""
         return self.weighted_score.float() / self.possible_score * 100.0  # type: ignore[arg-type, operator]

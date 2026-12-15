@@ -10,7 +10,9 @@ import numpy as np
 from anemoi.datasets import open_dataset
 from anemoi.datasets.usage.dataset import Dataset as AnemoiDataset
 from torch.utils.data import Dataset
+from typing_extensions import override
 
+from cryocast.compatibility import patch_collect_analytics
 from cryocast.types import ArrayCHW, ArrayTCHW, DataSpace, Hemisphere
 
 ArrayType = TypeVar("ArrayType", ArrayCHW, ArrayTCHW)
@@ -94,6 +96,8 @@ class SingleDataset(Dataset):
     @classmethod
     def load_dataset(cls, input_files: tuple[Path, ...]) -> AnemoiDataset:
         if input_files not in cls.anemoi_cache:
+            # Patch anemoi analytics collection to avoid a macOS exception
+            patch_collect_analytics()
             cls.anemoi_cache[input_files] = open_dataset(input_files)
         return cls.anemoi_cache[input_files]
 
@@ -271,6 +275,7 @@ class SingleDataset(Dataset):
         """Return the total length of the dataset."""
         return len(self.dates)
 
+    @override
     def __getitem__(self, idx: int) -> ArrayCHW:
         """Return normalised data for a single timestep in [C, H, W] format."""
         return self.normalise(self._chw_raw(idx))

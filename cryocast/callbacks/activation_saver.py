@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 import torch
 from lightning.pytorch import Callback, LightningModule, Trainer
 from torch import nn
+from typing_extensions import override
 
 if TYPE_CHECKING:
     from torch.utils.hooks import RemovableHandle
@@ -160,13 +161,14 @@ class ActivationSaver(Callback):
 
         return _hook
 
+    @override
     def on_test_batch_start(
         self,
-        trainer: Trainer,  # noqa: ARG002
-        pl_module: LightningModule,  # noqa: ARG002
-        batch: Any,  # noqa: ANN401
+        trainer: Trainer,
+        pl_module: LightningModule,
+        batch: Any,
         batch_idx: int,
-        dataloader_idx: int = 0,  # noqa: ARG002
+        dataloader_idx: int = 0,
     ) -> None:
         """Clear per-batch buffers and snapshot the raw batch tensors."""
         if self._enabled:
@@ -178,14 +180,15 @@ class ActivationSaver(Callback):
                     if isinstance(value, torch.Tensor):
                         self._current_inputs[key] = value.detach().cpu()
 
+    @override
     def on_test_batch_end(
         self,
-        trainer: Trainer,  # noqa: ARG002
-        pl_module: LightningModule,  # noqa: ARG002
-        outputs: Any,  # noqa: ARG002, ANN401
-        batch: Any,  # noqa: ARG002, ANN401
+        trainer: Trainer,
+        pl_module: LightningModule,
+        outputs: Any,
+        batch: Any,
         batch_idx: int,
-        dataloader_idx: int = 0,  # noqa: ARG002
+        dataloader_idx: int = 0,
     ) -> None:
         """Persist captured activations for this batch to a single `.pt` file."""
         if self._enabled:
@@ -221,10 +224,11 @@ class ActivationSaver(Callback):
                 len(self._current_activations),
             )
 
+    @override
     def on_test_end(
         self,
-        trainer: Trainer,  # noqa: ARG002
-        pl_module: LightningModule,  # noqa: ARG002
+        trainer: Trainer,
+        pl_module: LightningModule,
     ) -> None:
         """Write a metadata file and remove forward hooks when the test loop ends."""
         if self._enabled:
@@ -243,9 +247,10 @@ class ActivationSaver(Callback):
             logger.info("ActivationSaver metadata written to %s", metadata_path)
             self.detach()
 
+    @override
     def on_test_start(
         self,
-        trainer: Trainer,  # noqa: ARG002
+        trainer: Trainer,
         pl_module: LightningModule,
     ) -> None:
         """Called when the test begins."""

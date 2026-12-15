@@ -1,4 +1,5 @@
 from torch import Tensor, nn
+from typing_extensions import override
 
 
 class Permute(nn.Module):
@@ -7,6 +8,7 @@ class Permute(nn.Module):
         super().__init__()
         self.permutation = permutation
 
+    @override
     def forward(self, x: Tensor) -> Tensor:
         """Permute the dimensions of the input tensor.
 

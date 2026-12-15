@@ -1,4 +1,5 @@
 import torch
+from typing_extensions import override
 
 from cryocast.types import SEA_ICE_THRESHOLD
 
@@ -18,6 +19,7 @@ class IntegratedIceEdgeErrorPerForecastDay(MeanIceAreaMetric):
     disagreement and is therefore always >= |SIEError|.
     """
 
+    @override
     def _batch_error(self, preds: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
         preds_extent = preds > SEA_ICE_THRESHOLD
         target_extent = target > SEA_ICE_THRESHOLD

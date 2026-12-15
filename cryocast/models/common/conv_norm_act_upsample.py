@@ -1,4 +1,5 @@
 from torch import Tensor, nn
+from typing_extensions import override
 
 from .conv_norm_act import ConvNormAct
 
@@ -59,5 +60,6 @@ class ConvNormActUpsample(nn.Module):
             ),
         )
 
+    @override
     def forward(self, x: Tensor) -> Tensor:
         return self.block(x)

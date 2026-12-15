@@ -34,8 +34,9 @@ class PanelRenderer:
     def video_format(self) -> Literal["mp4", "gif"]:
         return self.plot_spec.video_format
 
+    @staticmethod
     def _validate_arrays(
-        self, *arrays: ArrayHW | ArrayTHW, dates: Timespan | None = None
+        *arrays: ArrayHW | ArrayTHW, dates: Timespan | None = None
     ) -> list[ArrayHW] | list[ArrayTHW]:
         """Validate that arrays share a common shape.
 

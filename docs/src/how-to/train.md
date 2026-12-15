@@ -1,54 +1,32 @@
 # Train a model
 
-This guide walks through an end-to-end training run: getting data, creating a local config, launching training, and inspecting results in Weights & Biases.
-Single-stage training trains the full model end-to-end in one pass.
-It is the default and works for all model architectures.
+This guide shows how to train a full model in one stage, and how to resume a run that stopped.
+Single-stage training is the default and works for all model architectures.
+To train an `EncodeProcessDecode` model one component at a time, see [Train a model in multiple stages](train-multistage.md).
+
+!!! note "Processors that calculate their loss in latent space"
+    Some processors, for example `DiffusionProcessor`, calculate their loss in latent space.
+    For these processors, single-stage training needs `loss_weights.reconstruction` or `loss_weights.prediction` above `0`.
+    If both weights are `0` (the class default), training raises a `ValueError`.
+    The diffusion model configs set both weights to `1.0`.
+    For more information, see [Loss in latent space](add-a-processor.md#loss-in-latent-space).
 
 ## Prerequisites
 
-Make sure CryoCast is [installed](../user-guide/installation.md) before continuing.
-
-You will need a [Weights & Biases account](https://docs.wandb.ai/models/quickstart).
-Generate an API key, then authenticate before running any training command:
-
-```bash
-export WANDB_API_KEY=<your_api_key>
-wandb login
-```
+- [Install](../user-guide/installation.md) CryoCast.
+- Get a [Weights & Biases account](https://docs.wandb.ai/models/quickstart) and log in, as shown in the [`train` command reference](../user-guide/commands.md#train).
 
 ## 1. Get data
 
-### Using pre-downloaded data (HPC)
+On a shared platform, the datasets are already on shared storage.
+The supported platforms are `azure`, `baskerville`, `isambardai`, `jasmin` and `spark`.
+Go to [step 2](#2-create-a-local-config).
 
-If you are working on Baskerville, Isambard-AI, or JASMIN, the datasets are already available on shared storage. Add the matching `platform` override and skip ahead to [step 2](#2-create-a-local-config):
-
-```bash
-uv run cryocast train --config-name <your-name>.local platform=isambardai  # or azure/baskerville/jasmin/spark
-```
-
-### Downloading data locally
-
-See the [`datasets create` command reference](../user-guide/commands.md#datasets-create) for prerequisites and usage.
+On a local machine, download the data with [`datasets create`](../user-guide/commands.md#datasets-create).
 
 ## 2. Create a local config
 
-Create a file at `cryocast/config/<your-name>.local.yaml`. The base config you inherit from depends on where you are running.
-
-### On a supported platform
-
-Inherit from `base` as usual, and add the `platform` override at the command line ([step 3](#3-run-training)) rather than baking it into your local config — it already points to the shared data storage for that system:
-
-```yaml
-defaults:
-  - base
-  - _self_
-```
-
-Use `platform=azure`, `platform=baskerville`, `platform=isambardai`, `platform=jasmin` or `platform=spark` depending on which system you are on.
-
-### On a local machine
-
-Inherit from `base` and set `base_path` to the directory where you downloaded your data:
+Create the file `cryocast/config/<your-name>.local.yaml`:
 
 ```yaml
 defaults:
@@ -58,97 +36,95 @@ defaults:
 base_path: /path/to/your/data
 ```
 
-See [Configuration](../user-guide/configuration.md) for how to switch datasets or override model parameters.
+On a shared platform, do not set `base_path`.
+Add the `platform` override to the command in [step 3](#3-run-training) instead.
 
-### Reusing a config from a previous W&B run
+To change the dataset or the model, see [Configuration](../user-guide/configuration.md).
 
-To reproduce or extend a prior run, download its saved config from the W&B run page under **Files > `model_config.yaml`** and place it at `cryocast/config/<your-name>.local.yaml`.
-The downloaded config is fully resolved, so update its `base_path` key to point at the right location for your machine.
+To use the config of an earlier run, download **Files > `model_config.yaml`** from the W&B run page.
+Save it as your local config, then change `base_path` for your machine.
 
 ## 3. Run training
+
+Run this command:
 
 ```bash
 uv run cryocast train --config-name <your-name>.local
 ```
 
-Add `platform=isambardai` (or `baskerville`/`jasmin`) if you are on one of those shared HPC systems.
+On a shared platform, add the `platform` override:
 
-## Configuring training
+```bash
+uv run cryocast train --config-name <your-name>.local platform=isambardai
+```
 
-Training is controlled by the `train` section of your config.
-The most commonly adjusted settings are:
+### Training settings
+
+The `train` section of the config controls training.
+These are the default values of the settings that users change most frequently:
 
 ```yaml
 train:
   optimizer:
-    lr: 1e-3
-    weight_decay: 1e-4
+    lr: 5.0e-3
+    weight_decay: 1.0e-2
   scheduler:
-    T_max: 20
-    eta_min: 1e-5
+    T_max: ${..trainer.max_epochs}
+    eta_min: 1.0e-6
   trainer:
-    max_epochs: 20
+    max_epochs: 50
     accelerator: auto
 ```
 
-By default, the models use an active grid cell mask in the decoder, which sets all grid cells where ice is never found (either because they are on land, or because they are too warm) to zero.
-This is controlled by `mask_type`, set in the `decoder` section of the model config (at the top level for `ddpm`, which has no separate decoder):
+The `finaliser` section of the model config controls the model output.
+For `ddpm`, which has no decoder, these keys are at the top level of the model config.
 
-```yaml
-decoder:
-  mask_type: active # active (active+land) | land (land only) | none to disable
-```
+| Key | Values | Effect |
+|-----|--------|--------|
+| `mask_type` | `active`, `land`, `none` | `active` sets land cells and cells that never have sea ice to zero. `land` sets only land cells to zero. `none` (or `null`) applies no mask. |
+| `restrict_range` | `sigmoid`, `clamp`, `tanh`, `none` | Keeps the output in the range 0 to 1. Most model configs use `sigmoid`. The class default is `none`. |
 
-`active` masks land and cells where sea ice has never been observed; `land` masks only land; `none` (or omitting `mask_type`, or `null`) disables masking entirely. Unlike `restrict_range` below, an unrecognised `mask_type` raises a `ValueError` rather than silently disabling masking. You don't need to point at mask files yourself: they're generated automatically by `datasets create` (currently for SSMIS datasets) and located from `base_path`, so requesting `active`/`land` for a target dataset without generated masks fails loudly at model build with a `FileNotFoundError`.
+An unknown value for either key raises a `ValueError`.
 
-The models can also restrict the output data to the range 0-1, controlled by `restrict_range` in the same `decoder` section:
+`datasets create` makes the mask files for datasets that have a mask postprocessor, for example the OSISAF and SSMIS datasets.
+CryoCast finds the masks from `base_path`.
+If you request a mask that does not exist, the model build raises a `FileNotFoundError`.
 
-```yaml
-decoder:
-  restrict_range: sigmoid # none/sigmoid/clamp/tanh
-```
+To change how the model advances the forecast over the lead times, see [Forecast rollout](../user-guide/forecast-rollout.md).
 
-By default, `restrict_range: sigmoid` is used, however `clamp`, `tanh` or `none` are also available.
+## 4. Find the checkpoints
 
-## Checkpoints
-
-A checkpoint is saved after each epoch to:
+CryoCast saves the checkpoints in this directory:
 
 ```
-${BASE_DIR}/training/wandb/run-<date>-<id>/checkpoints/
+<base_path>/training/wandb/run-<date>-<id>/checkpoints/
 ```
 
-where `BASE_DIR` is the `base_path` defined in your local config.
-Pass this path to `evaluate` to assess the trained model.
+The directory contains the checkpoint with the best `validation_loss` and `last.ckpt`, which is the most recent epoch.
+Give a checkpoint to [`evaluate`](evaluate.md) to evaluate the model.
 
-As `save_last` is enabled by default in the checkpointing callback, a `last.ckpt` tracking the most recently completed epoch is kept alongside the best-validation checkpoint.
-If a run is killed before completion, it can be resumed with:
+### Resume a run that stopped
+
+To resume a run, give its checkpoint directory to `--checkpoint-dir`:
 
 ```bash
-uv run cryocast train --config-name <name> --checkpoint-dir <run-dir>/checkpoints [other overrides...]
+uv run cryocast train --config-name <your-name>.local --checkpoint-dir <run-dir>/checkpoints
 ```
 
-This restores model, optimizer, scheduler and epoch/step state from `last.ckpt` and continues training.
-Use the *same* config and overrides as the original run — anything else changes the experiment rather than resuming it.
-If the directory has no `last*.ckpt` file, the command raises `FileNotFoundError` rather than silently starting a fresh run.
+CryoCast loads the model, optimiser, scheduler, epoch and step from `last.ckpt`, or from the `last-vN.ckpt` file with the highest `N`.
+If the directory has no `last*.ckpt` file, the command raises a `FileNotFoundError`.
 
-## 4. Check results in W&B
+The model, `variables` and `window` settings come from the checkpoint, but `window.batch_size` does not.
+All other settings come from your config, so use the same config and overrides as the original run.
 
-Once training starts, the run appears in the W&B project `train` under the `turing-seaice` entity at [wandb.ai](https://wandb.ai).
+## 5. Check the results in W&B
 
-### What to look for
+When training starts, the run appears in the W&B project `train` under the `turing-seaice` entity at [wandb.ai](https://wandb.ai).
 
-| Panel | What it shows |
-|-------|---------------|
-| `train_loss` / `validation_loss` | Loss per epoch — watch for validation loss converging or diverging from training loss. |
-| `train_{metric}_mean` / `validation_{metric}_mean` | Per-epoch mean of each metric (e.g. SIE error, IceNet accuracy). |
-| `{metric}_per_forecast_day` | Metric broken down by forecast lead day, logged at the end of the run. Useful for diagnosing where skill drops at longer horizons. |
+| Panel | Contents |
+|-------|----------|
+| `train_loss` / `validation_loss` | The loss for each epoch. Compare the two curves to find divergence or overfit. |
+| `train_{metric}_mean` / `validation_{metric}_mean` | The mean of each metric for each epoch. |
+| `{metric}_per_forecast_day` | Each metric for each lead time, logged at the end of the run. It shows where skill decreases at longer lead times. |
 
-### Comparing runs
-
-Use the W&B workspace to overlay multiple runs on the same chart, or group runs by config keys (e.g. `model`, `data`) to understand what drives performance differences across experiments.
-
-## Multistage training
-
-For `EncodeProcessDecode` models, components can be pretrained in isolation before a final finetuning step.
-See [Run multistage training](train-multistage.md) for details.
+To compare runs, show them on the same chart, or group them by config keys such as `model` or `data`.

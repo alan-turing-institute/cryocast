@@ -78,7 +78,7 @@ def evaluate(
         ] = layer_paths
 
     # If prediction saving is enabled, mark the prediction writer callback as such.
-    # ModelService.build_trainer sets the output path from the run directory.
+    # ModelFitter.build_trainer sets the output path from the run directory.
     if save_predictions:
         _require_callback_config(config, "prediction_writer", "--save-predictions")[
             "enabled"

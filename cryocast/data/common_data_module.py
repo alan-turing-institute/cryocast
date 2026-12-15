@@ -1,5 +1,6 @@
 import logging
 from collections import defaultdict
+from collections.abc import Iterator, Mapping
 from functools import cached_property
 from pathlib import Path
 from typing import Any
@@ -8,6 +9,7 @@ import numpy as np
 from lightning import LightningDataModule
 from omegaconf import DictConfig
 from torch.utils.data import DataLoader
+from typing_extensions import override
 
 from cryocast.types import ArrayTCHW, DataloaderArgs, DataSpace, Hemisphere, MaskType
 from cryocast.utils import mask_dir
@@ -160,8 +162,9 @@ class CommonDataModule(LightningDataModule):
         Only include requested variables for each dataset group. If no variables are
         requested for a dataset group, ignore it.
         """
+        # Variable names are read lazily, so unselected groups are never opened
         requested_variables = self._variable_selection.filter_requested(
-            {name: ds.variable_names for name, ds in self.datasets_unfiltered.items()}
+            _VariableNamesByGroup(self.datasets_unfiltered)
         )
         return {
             ds_name: self.datasets_unfiltered[ds_name].subset(variables=variable_names)
@@ -381,11 +384,13 @@ class CommonDataModule(LightningDataModule):
             # Discard any cached training dataset built with the old value
             self.__dict__.pop("training_dataset", None)
 
+    @override
     def predict_dataloader(self) -> DataLoader[dict[str, ArrayTCHW]]:
         """Construct predict dataloader."""
         dataset = self._build_dataset(self.predict_periods, stage="predict")
         return DataLoader(dataset, shuffle=False, **self._common_dataloader_kwargs)
 
+    @override
     def test_dataloader(self) -> DataLoader[dict[str, ArrayTCHW]]:
         """Construct test dataloader."""
         dataset = self._build_dataset(self.test_periods, stage="test")
@@ -400,6 +405,7 @@ class CommonDataModule(LightningDataModule):
             include_future_inputs=self._include_future_inputs,
         )
 
+    @override
     def train_dataloader(
         self,
         *,
@@ -410,7 +416,30 @@ class CommonDataModule(LightningDataModule):
             self.training_dataset, shuffle=shuffle, **self._common_dataloader_kwargs
         )
 
+    @override
     def val_dataloader(self) -> DataLoader[dict[str, ArrayTCHW]]:
         """Construct validation dataloader."""
         dataset = self._build_dataset(self.val_periods, stage="validation")
         return DataLoader(dataset, shuffle=False, **self._common_dataloader_kwargs)
+
+
+class _VariableNamesByGroup(Mapping[str, list[str]]):
+    """Map dataset group names to variable names, opening each group only on access.
+
+    This lets configured but unselected dataset groups be absent from disk.
+    """
+
+    def __init__(self, datasets: Mapping[str, SingleDataset]) -> None:
+        self._datasets = datasets
+
+    @override
+    def __getitem__(self, name: str) -> list[str]:
+        return list(self._datasets[name].variable_names)
+
+    @override
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._datasets)
+
+    @override
+    def __len__(self) -> int:
+        return len(self._datasets)

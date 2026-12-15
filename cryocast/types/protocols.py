@@ -1,9 +1,56 @@
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from functools import cached_property
-from typing import Any, Protocol, runtime_checkable
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 import numpy as np
 import torch
+
+from .enums import Hemisphere
+
+if TYPE_CHECKING:
+    from .complex_datatypes import DataSpace
+
+
+@runtime_checkable
+class SupportsDataContext(Protocol):
+    """Can be used by `DataContext.from_data_module` to build a `DataContext`.
+
+    Most members are cached properties, to match `CommonDataModule`.
+    """
+
+    @cached_property
+    def datasets(self) -> Mapping[str, "SupportsMetadataInput"]: ...
+
+    @cached_property
+    def hemisphere(self) -> Hemisphere: ...
+
+    @cached_property
+    def input_spaces(self) -> Sequence["DataSpace"]: ...
+
+    @cached_property
+    def latitudes(self) -> dict[str, list[float]]: ...
+
+    @cached_property
+    def longitudes(self) -> dict[str, list[float]]: ...
+
+    @cached_property
+    def mask_directory(self) -> Path: ...
+
+    @property
+    def n_forecast_steps(self) -> int: ...
+
+    @property
+    def n_history_steps(self) -> int: ...
+
+    @cached_property
+    def output_space(self) -> "DataSpace": ...
+
+    @cached_property
+    def target_variable_indices(self) -> list[int]: ...
+
+    @cached_property
+    def target_variables(self) -> list[str]: ...
 
 
 @runtime_checkable

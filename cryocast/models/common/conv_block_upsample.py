@@ -1,4 +1,5 @@
 from torch import nn
+from typing_extensions import override
 
 from cryocast.types import TensorNCHW
 
@@ -83,5 +84,6 @@ class ConvBlockUpsample(nn.Module):
             ),
         )
 
+    @override
     def forward(self, x: TensorNCHW) -> TensorNCHW:
         return self.model(x)

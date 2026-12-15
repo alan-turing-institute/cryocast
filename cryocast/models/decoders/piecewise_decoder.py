@@ -1,6 +1,7 @@
 from typing import Any
 
 from torch import nn
+from typing_extensions import override
 
 from cryocast.models.common import (
     CommonConvBlock,
@@ -131,6 +132,7 @@ class PiecewiseDecoder(BaseDecoder):
         # Combine the layers sequentially
         self.model = nn.Sequential(*layers)
 
+    @override
     def forward(self, x: TensorNCHW) -> TensorNCHW:
         """Forward step: decode latent space into output space by combining patches.
 

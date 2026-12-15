@@ -7,6 +7,7 @@ import pytest
 import torch
 from lightning import LightningModule
 from torch import nn
+from typing_extensions import override
 
 from cryocast.callbacks import ActivationSaver
 
@@ -21,6 +22,7 @@ class MinimalReusedLayerModel(nn.Module):
         with torch.no_grad():
             self.shared.weight.copy_(2 * torch.eye(2))
 
+    @override
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Apply the shared layer twice."""
         return self.shared(self.shared(x))
@@ -36,6 +38,7 @@ class MinimalRolloutModel(nn.Module):
         with torch.no_grad():
             self.processor.weight.copy_(2 * torch.eye(2))
 
+    @override
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Run the processor twice, as if performing a two-step rollout."""
         first_step = self.processor(x)

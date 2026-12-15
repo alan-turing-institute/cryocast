@@ -10,6 +10,7 @@ from lightning import LightningModule, Trainer
 from lightning.pytorch import Callback
 from torch import Tensor
 from torch.utils.data import DataLoader
+from typing_extensions import override
 
 from cryocast.data import CombinedDataset
 from cryocast.models import BaseModel
@@ -64,8 +65,13 @@ class MediaLoggingCallback(Callback):
             make_static_plots: Whether to create static plots.
             make_video_plots: Whether to create video plots.
             model_name: The name of the model to include in plot subtitles.
-            plot_spec: Plotting specification to use (contains difference settings, timestep selection, etc.).
+            plot_spec: Plotting specification to use (contains difference settings,
+                the lead times of the static plots, etc.).
             prefix: An optional prefix to add to all plot keys when logging.
+
+        Raises:
+            ValueError: If static plots are on but plot_spec selects no lead time
+                for them.
 
         """
         super().__init__()
@@ -84,6 +90,17 @@ class MediaLoggingCallback(Callback):
         self._model_name: str | None = model_name
         self._plot_spec = PlotSpec() + plot_spec
         self.prefix: str | None = prefix
+
+        # Static plots need at least one lead time
+        if make_static_plots and not (
+            self._plot_spec.show_first_lead or self._plot_spec.show_last_lead
+        ):
+            msg = (
+                "make_static_plots is true, but plot_spec selects no lead time. Set "
+                "plot_spec.show_first_lead or plot_spec.show_last_lead, or set "
+                "make_static_plots: false."
+            )
+            raise ValueError(msg)
 
         # Cache the most recent batch
         self.cached_batch_idx_: int | None = None
@@ -339,8 +356,9 @@ class MediaLoggingCallback(Callback):
                     prefix=self.prefix,
                 )
 
+    @staticmethod
     def load_input_data(
-        self, dataset: CombinedDataset, forecast_dates: list[datetime]
+        dataset: CombinedDataset, forecast_dates: list[datetime]
     ) -> dict[str, tuple[list[str], ArrayTCHW]]:
         """Map each input group to its channel names and data on the forecast dates.
 
@@ -427,12 +445,13 @@ class MediaLoggingCallback(Callback):
         # Make the plots
         self.make_plots(trainer, pl_module, *ds_tuple)
 
+    @override
     def on_test_batch_end(
         self,
         trainer: Trainer,
         pl_module: LightningModule,
         outputs: Tensor | Mapping[str, Any] | None,
-        batch: Any,  # noqa: ANN401, ARG002
+        batch: Any,
         batch_idx: int,
         dataloader_idx: int = 0,
     ) -> None:
@@ -448,16 +467,18 @@ class MediaLoggingCallback(Callback):
             dataloaders=trainer.test_dataloaders,
         )
 
+    @override
     def on_test_epoch_end(self, trainer: Trainer, pl_module: LightningModule) -> None:
         """Called at the end of each test epoch."""
         self.on_epoch_end(trainer, pl_module, trainer.test_dataloaders)
 
+    @override
     def on_validation_batch_end(
         self,
         trainer: Trainer,
         pl_module: LightningModule,
         outputs: Tensor | Mapping[str, Any] | None,
-        batch: Any,  # noqa: ANN401, ARG002
+        batch: Any,
         batch_idx: int,
         dataloader_idx: int = 0,
     ) -> None:
@@ -477,6 +498,7 @@ class MediaLoggingCallback(Callback):
             dataloaders=trainer.val_dataloaders,
         )
 
+    @override
     def on_validation_epoch_end(
         self, trainer: Trainer, pl_module: LightningModule
     ) -> None:

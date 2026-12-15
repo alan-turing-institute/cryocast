@@ -1,4 +1,5 @@
 import torch
+from typing_extensions import override
 
 from .base_daily_metric import BaseDailyMetric
 from .helpers import SingleChannelMetricMixin
@@ -40,6 +41,7 @@ class CentroidErrorPerForecastDay(SingleChannelMetricMixin, BaseDailyMetric):
         col_centroid = (weight.sum(dim=-2) * col_idx).sum(dim=-1) / safe_mass
         return torch.stack([row_centroid, col_centroid], dim=-1), mass
 
+    @override
     def _compute_batch_stats(
         self, preds: torch.Tensor, targets: torch.Tensor
     ) -> tuple[torch.Tensor, torch.Tensor]:

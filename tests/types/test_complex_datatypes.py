@@ -1,16 +1,25 @@
+import dataclasses
 from datetime import datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 import torch
-from omegaconf import DictConfig
+from omegaconf import DictConfig, OmegaConf
 
 from cryocast.types import (
     ColourScale,
+    DataContext,
     DataSpace,
     Hemisphere,
     ModelStepOutput,
     PlotSpec,
+    RolloutSpace,
+    RolloutStrategy,
+    SkipAnchorType,
     Timespan,
+    TrainingContext,
 )
 
 
@@ -171,6 +180,27 @@ class TestPlotSpec:
         assert result.video_fps == 5
         assert result.include_difference is True
 
+    @pytest.mark.parametrize(
+        ("first", "last", "n_leads", "expected"),
+        [
+            (False, True, 90, [89]),
+            (True, False, 90, [0]),
+            (True, True, 90, [0, 89]),
+            (True, True, 1, [0]),
+        ],
+    )
+    def test_static_lead_indices(
+        self, *, first: bool, last: bool, n_leads: int, expected: list[int]
+    ) -> None:
+        """Select the first and/or last lead time."""
+        spec = PlotSpec(show_first_lead=first, show_last_lead=last)
+
+        assert spec.static_lead_indices(n_leads) == expected
+
+    def test_static_lead_indices_default_is_first_and_last(self) -> None:
+        """Show the first and last lead times by default."""
+        assert PlotSpec().static_lead_indices(90) == [0, 89]
+
 
 class TestModelStepOutput:
     """Tests for ModelStepOutput."""
@@ -211,6 +241,70 @@ class TestModelStepOutput:
         assert len(self._make_output()) == 3
 
 
+class TestRolloutStrategy:
+    """Tests for RolloutStrategy."""
+
+    @pytest.mark.parametrize(
+        ("options", "space", "anchor", "relaxation_tau"),
+        [
+            pytest.param((), "latent", "initial", None, id="defaults"),
+            pytest.param(("latent",), "latent", "initial", None, id="latent-default"),
+            pytest.param(
+                ("physical",), "physical", "previous", None, id="physical-default"
+            ),
+            pytest.param(
+                ("latent", "previous"), "latent", "previous", None, id="latent-previous"
+            ),
+            pytest.param(
+                ("physical", None, 5.0), "physical", "previous", 5.0, id="relaxation"
+            ),
+        ],
+    )
+    def test_from_options(
+        self,
+        options: tuple[Any, ...],
+        space: str,
+        anchor: str,
+        relaxation_tau: float | None,
+    ) -> None:
+        """Convert strings to enums, using the default anchor for the space if unset."""
+        strategy = RolloutStrategy.from_options(*options)
+
+        assert strategy.space is RolloutSpace(space)
+        assert strategy.anchor is SkipAnchorType(anchor)
+        assert strategy.is_physical is (space == "physical")
+        assert strategy.relaxation_tau == relaxation_tau
+
+    @pytest.mark.parametrize(
+        ("options", "match"),
+        [
+            pytest.param(("sideways", "initial"), "sideways", id="bad-space"),
+            pytest.param(("latent", "sideways"), "sideways", id="bad-anchor"),
+            pytest.param(
+                ("physical", "initial"),
+                "rollout_space='physical' requires skip_anchor='previous'",
+                id="physical-initial",
+            ),
+            pytest.param(
+                ("latent", None, 5.0),
+                "relaxation requires skip_anchor",
+                id="relaxation-initial",
+            ),
+        ],
+    )
+    def test_rejects_invalid_options(
+        self, options: tuple[Any, ...], match: str
+    ) -> None:
+        with pytest.raises(ValueError, match=match):
+            RolloutStrategy.from_options(*options)
+
+    def test_immutable(self) -> None:
+        """Prevent changes after creation, which could bypass validation."""
+        strategy = RolloutStrategy.from_options(RolloutSpace.PHYSICAL)
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            strategy.anchor = SkipAnchorType.INITIAL  # type: ignore[misc]
+
+
 class TestTimespan:
     """Tests for Timespan."""
 
@@ -240,3 +334,92 @@ class TestTimespan:
         span = Timespan([datetime(2020, 1, 1)])
 
         assert span.frequency is None
+
+
+class TestDataContext:
+    def test_from_data_module_reads_the_data_module(self) -> None:
+        data_module = SimpleNamespace(
+            hemisphere="north",
+            input_spaces=[DataSpace(5, "input", (20, 20))],
+            output_space=DataSpace(1, "output", (10, 10)),
+            n_history_steps=3,
+            n_forecast_steps=2,
+            target_variables=["sic"],
+            target_variable_indices=[0],
+            mask_directory=Path("masks"),
+            latitudes={"input": [1.0]},
+            longitudes={"input": [2.0]},
+            datasets={"input": SimpleNamespace(variable_names=["a", "b"])},
+        )
+
+        context = DataContext.from_data_module(data_module)  # type: ignore[arg-type]
+        kwargs = context.to_kwargs()
+
+        assert context.for_input("input").channel_names == ["a", "b"]
+
+        assert kwargs.pop("latitudes_fn")() == {"input": [1.0]}
+        assert kwargs.pop("longitudes_fn")() == {"input": [2.0]}
+        assert kwargs == {
+            "channel_names": ["sic"],
+            "hemisphere": "north",
+            "input_spaces": [DataSpace(5, "input", (20, 20)).to_dict()],
+            "mask_dir": "masks",
+            "n_forecast_steps": 2,
+            "n_history_steps": 3,
+            "output_space": DataSpace(1, "output", (10, 10)).to_dict(),
+            "target_variable_indices": [0],
+        }
+
+
+class TestTrainingContext:
+    def test_from_config_resolves_to_plain_types(self) -> None:
+        config = OmegaConf.create(
+            {
+                "lr": 0.1,
+                "loss": {"_target_": "torch.nn.MSELoss"},
+                "reporting": {"metrics": [{"name": "mae", "_target_": "m.MAE"}]},
+                "train": {
+                    "lr_scheduler": {"interval": "epoch"},
+                    "optimizer": {"_target_": "torch.optim.Adam", "lr": "${lr}"},
+                    "scheduler": {},
+                },
+            }
+        )
+
+        kwargs = TrainingContext.from_config(config).to_kwargs()
+
+        assert kwargs == {
+            "loss": {"_target_": "torch.nn.MSELoss"},
+            "lr_scheduler": {"interval": "epoch"},
+            "metrics": [{"name": "mae", "_target_": "m.MAE"}],
+            "optimizer": {"_target_": "torch.optim.Adam", "lr": 0.1},
+            "scheduler": {},
+        }
+        assert all(type(value) in {dict, list} for value in kwargs.values())
+
+    def test_from_config_allows_null_scheduler(self) -> None:
+        config = OmegaConf.create(
+            {
+                "loss": {},
+                "reporting": {"metrics": []},
+                "train": {"lr_scheduler": {}, "optimizer": {}, "scheduler": None},
+            }
+        )
+
+        assert TrainingContext.from_config(config).to_kwargs()["scheduler"] is None
+
+    def test_to_kwargs_gives_each_model_its_own_copies(self) -> None:
+        context = TrainingContext(
+            loss={"_target_": "torch.nn.MSELoss"},
+            lr_scheduler={},
+            metrics=[{"name": "mae", "_target_": "m.MAE"}],
+            optimizer={"lr": 0.1},
+            scheduler={},
+        )
+
+        first = context.to_kwargs()
+        first["optimizer"]["lr"] = 1.0
+        first["metrics"][0]["name"] = "changed"
+
+        assert context.to_kwargs()["optimizer"] == {"lr": 0.1}
+        assert context.to_kwargs()["metrics"][0]["name"] == "mae"

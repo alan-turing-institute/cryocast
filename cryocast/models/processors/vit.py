@@ -11,6 +11,7 @@ from typing import Any
 
 import torch
 from torch import nn
+from typing_extensions import override
 
 from cryocast.models.common import PatchEmbedding, TransformerEncoderBlock
 from cryocast.types import TensorNCHW
@@ -77,6 +78,7 @@ class VitProcessor(BaseProcessor):
             self.out_channels, self.out_channels, kernel_size=3, padding=1
         )
 
+    @override
     def forward(self, x: TensorNCHW) -> TensorNCHW:
         """Forward pass through the ViT model for a window of history/forecast timesteps.
 

@@ -1,6 +1,7 @@
 from typing import Any
 
 from torch import nn
+from typing_extensions import override
 
 from cryocast.types import TensorNCHW
 
@@ -27,6 +28,7 @@ class NullProcessor(BaseProcessor):
         super().__init__(**kwargs)
         self.model = nn.Identity()
 
+    @override
     def forward(self, x: TensorNCHW) -> TensorNCHW:
         """Forward step: return the most recent timestep in the window unchanged.
 

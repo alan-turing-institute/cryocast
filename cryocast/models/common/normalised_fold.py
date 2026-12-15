@@ -1,5 +1,6 @@
 import torch
 from torch import nn
+from typing_extensions import override
 
 
 class NormalisedFold(nn.Module):
@@ -57,6 +58,7 @@ class NormalisedFold(nn.Module):
             weights = window.expand(1, k_h * k_w, n_patches)
             self.register_buffer("overlap_mask", self.fold(weights), persistent=False)
 
+    @override
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Apply window weights, fold, then normalize by overlap mask."""
         # Input has shape: [N, C*k_h*k_w, n_patches]

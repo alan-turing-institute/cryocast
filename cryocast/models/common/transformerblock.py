@@ -1,5 +1,6 @@
 import torch
 from torch import nn
+from typing_extensions import override
 
 
 class TransformerEncoderBlock(nn.Module):
@@ -27,6 +28,7 @@ class TransformerEncoderBlock(nn.Module):
             nn.Dropout(dropout),
         )
 
+    @override
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Forward pass through transformer encoder block with residual connections.
 

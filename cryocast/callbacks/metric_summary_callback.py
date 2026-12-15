@@ -75,8 +75,9 @@ class MetricSummaryCallback(Callback):
                     )
         return values_by_group, fss_means_by_size
 
+    @staticmethod
     def log_per_epoch_metrics(
-        self, trainer: Trainer, metrics: MetricCollection, stage: str
+        trainer: Trainer, metrics: MetricCollection, stage: str
     ) -> None:
         """Log per-epoch metrics to W&B."""
         # Skip logging during sanity checking to avoid logging incomplete metrics
@@ -159,7 +160,8 @@ class MetricSummaryCallback(Callback):
         if plots:
             run.log(plots)
 
-    def _on_epoch_start(self, pl_module: LightningModule, stage: str) -> None:
+    @staticmethod
+    def _on_epoch_start(pl_module: LightningModule, stage: str) -> None:
         """Reset the metrics collection for this stage, if present."""
         metrics = getattr(pl_module, f"{stage}_metrics", None)
         if isinstance(metrics, MetricCollection):

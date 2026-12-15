@@ -40,6 +40,13 @@ encoders:
     latent_channels: 16
     pixel_shuffle: true
     stride: 3
+  sit-cs2smos:
+    _target_: cryocast.models.encoders.DeepCompressionEncoder
+    hid_channels: [24, 48]
+    hid_blocks: [1, 1]
+    latent_channels: 16
+    pixel_shuffle: true
+    stride: 3
 
 processor:
   _target_: cryocast.models.processors.GSTAProcessor
@@ -55,9 +62,11 @@ decoder:
   attention_heads: {1: 4}
   hid_channels: [64, 128]
   hid_blocks: [2, 2]
-  mask_type: active
   pixel_shuffle: false
-  restrict_range: sigmoid
   stride: 3
+
+finaliser:
+  mask_type: active
+  restrict_range: sigmoid
   skip_connection:
     method: additive

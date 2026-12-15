@@ -3,6 +3,7 @@ from pathlib import Path
 
 import numpy as np
 from anemoi.datasets import open_dataset
+from typing_extensions import override
 
 from cryocast.utils import mask_dir
 
@@ -12,6 +13,7 @@ logger = logging.getLogger(__name__)
 
 
 class SyntheticMaskGenerator(IPostprocessor):
+    @override
     def process(self, path_dataset: Path, *, overwrite: bool) -> None:
         """Generate land and active grid cell masks using the entire grid."""
         logger.debug("Generating land and active grid cell masks for entire grid.")

@@ -75,7 +75,8 @@ class GaussianDiffusion:
             / (1.0 - self.alphas_cumprod)
         )
 
-    def _cosine_beta_schedule(self, timesteps: int, s: float = 0.008) -> torch.Tensor:
+    @staticmethod
+    def _cosine_beta_schedule(timesteps: int, s: float = 0.008) -> torch.Tensor:
         """Compute beta schedule using a cosine function.
 
         Args:
@@ -134,8 +135,9 @@ class GaussianDiffusion:
 
         return model_mean + nonzero_mask * torch.sqrt(posterior_variance_t) * noise
 
+    @staticmethod
     def _extract(
-        self, a: torch.Tensor, t: torch.Tensor, x_shape: tuple[int, ...]
+        a: torch.Tensor, t: torch.Tensor, x_shape: tuple[int, ...]
     ) -> torch.Tensor:
         """Extract values from a tensor at specific timesteps t and reshape for broadcasting.
 

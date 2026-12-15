@@ -1,35 +1,38 @@
 # Notebooks
 
-The [`notebooks`](https://github.com/alan-turing-institute/cryocast/tree/main/notebooks) directory contains supplementary examples and research artifacts for CryoCast. They are not required to use the package.
+The [`notebooks`](https://github.com/alan-turing-institute/cryocast/tree/main/notebooks) directory contains examples and research work for CryoCast. You do not need them to use the package.
 
-## Setup
+## Open the notebooks
 
-Start with the CryoCast CLI `demo_pipeline.ipynb` notebook, using the `notebooks` environment:
+Install all the dependency groups and start JupyterLab.
+Do not use `uv sync --group notebooks`, because it removes the other dependency groups.
 
 ```bash
-uv sync --group notebooks
+uv sync --all-groups
 cd notebooks
 uv run jupyter lab
 ```
 
-Some of these notebooks will not run immediately as they require you to set up credentials for downloading datasets. Details can be found in the notebooks themselves.
+Start with `demo_pipeline.ipynb`.
+Some notebooks need credentials to download data. Each notebook gives the details.
 
-## Main notebook set
+## Main notebooks
 
-| Notebook | Purpose | Prerequisite |
+| Notebook | Purpose | Prerequisites |
 | --- | --- | --- |
-| [`demo_pipeline.ipynb`](https://github.com/alan-turing-institute/cryocast/blob/main/notebooks/demo_pipeline.ipynb) | **CLI walk through.** CryoCast walkthrough covering account-free synthetic data, training/evaluation artifacts, model architecture and persistence, Hydra configuration, multimodality, and an optional real-data route. | The default route uses generated synthetic data and local-file logging; there is also an option to use CDS/W&B for real data. |
-| [`layer_diagnostics.ipynb`](https://github.com/alan-turing-institute/cryocast/blob/main/notebooks/layer_diagnostics.ipynb) | **Model exploration.** Activation-capture investigation for the current UNet/`quick_test` model and multimodal real-data path. | Supply a compatible checkpoint and existing real datasets; the notebook uses local-file logging for evaluation. |
-| [`ARGO_data.ipynb`](https://github.com/alan-turing-institute/cryocast/blob/main/notebooks/ARGO_data.ipynb) | **Data exploration.** Download, inspect and grid ARGO float observations for the non-gridded data path. | Independent of the demo pipeline; requires network access and its geospatial/data dependencies. |
-| [`case_study_whale_corridors.ipynb`](https://github.com/alan-turing-institute/cryocast/blob/main/notebooks/case_study_whale_corridors.ipynb) | **Demo videos.** Produce whale-corridor and shipping visualisations. | Requires the case-study data/configuration and is not part of the default CLI walkthrough. |
+| [`demo_pipeline.ipynb`](https://github.com/alan-turing-institute/cryocast/blob/main/notebooks/demo_pipeline.ipynb) | A walkthrough of the CLI. It downloads sample data, trains and evaluates models, compares model types and shows the Hydra configuration | A CDS account for ERA5 data and a W&B account for logs. It uses the `demo_notebook` config |
+| [`metrics_examples.ipynb`](https://github.com/alan-turing-institute/cryocast/blob/main/notebooks/metrics_examples.ipynb) | Shows what each metric in `cryocast.metrics` measures | None. It uses a small synthetic sea-ice concentration field |
+| [`layer_diagnostics.ipynb`](https://github.com/alan-turing-institute/cryocast/blob/main/notebooks/layer_diagnostics.ipynb) | Captures and plots the activations of model layers with `cryocast evaluate --save-layer` | A compatible checkpoint and the real datasets. It logs to local files |
+| [`argo_data.ipynb`](https://github.com/alan-turing-institute/cryocast/blob/main/notebooks/argo_data.ipynb) | Downloads, examines and grids Argo float observations | Network access |
+| [`case_study_whale_corridors.ipynb`](https://github.com/alan-turing-institute/cryocast/blob/main/notebooks/case_study_whale_corridors.ipynb) | Makes visualisations of whale corridors, ship tracks and sea ice | The case-study data and configuration |
 
-## Optional synthetic non-gridded workflow
+## Synthetic non-gridded data
 
-The following pair can be used to create a synthetic non-gridded dataset, using [`nongriddedenv.yaml`](https://github.com/alan-turing-institute/cryocast/blob/main/notebooks/nongriddedenv.yaml):
+These two notebooks make a synthetic non-gridded dataset. They use the environment in [`nongriddedenv.yaml`](https://github.com/alan-turing-institute/cryocast/blob/main/notebooks/nongriddedenv.yaml).
 
-1. [`extract_anomalies.ipynb`](https://github.com/alan-turing-institute/cryocast/blob/main/notebooks/extract_anomalies.ipynb) creates gridded ERA5 pressure anomalies.
-2. [`degrid_and_visualise.ipynb`](https://github.com/alan-turing-institute/cryocast/blob/main/notebooks/degrid_and_visualise.ipynb) samples those anomalies into synthetic station and buoy observations.
+1. [`extract_anomalies.ipynb`](https://github.com/alan-turing-institute/cryocast/blob/main/notebooks/extract_anomalies.ipynb) makes gridded anomalies of ERA5 mean sea-level pressure.
+2. [`degrid_and_visualise.ipynb`](https://github.com/alan-turing-institute/cryocast/blob/main/notebooks/degrid_and_visualise.ipynb) samples these anomalies to make synthetic station and buoy observations.
 
 ## Maintenance
 
-When adding, removing, or renaming a notebook, update this page. The notebooks are supplementary and are not part of the automated test suite.
+When you add, remove or rename a notebook, update this page. The automated tests do not run the notebooks.
