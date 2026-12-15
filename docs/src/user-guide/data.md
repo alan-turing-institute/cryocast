@@ -40,7 +40,7 @@ They contain these [variables](https://osisaf-hl.met.no/sites/osisaf-hl/files/us
 | `status_flag` | The type of the predominant surface |
 | `total_standard_uncertainty` | The uncertainty of the sea-ice concentration |
 
-OSI SAF also has products with a higher resolution, for example 10 km. CryoCast does not use them.
+OSI SAF also has products with a higher resolution, for example 10 km. CryoCast does not currently use them.
 
 ## ERA5 data
 
@@ -67,6 +67,12 @@ They contain these [variables](https://codes.ecmwf.int/grib/param-db?encoding=gr
 | `cos_julian_day`, `sin_julian_day` | The encoded day of the year | Forcing. Anemoi calculates it |
 | `insolation` | Solar radiation at the top of the atmosphere | Forcing. Anemoi calculates it |
 
+ERA5 provides wind as eastward and northward components. After reprojection, the
+`rotate-winds-polar` filter rotates each pair onto the x and y axes of the EASE2 grid,
+so in these datasets `10u`/`u` are the grid-x and `10v`/`v` the grid-y components.
+The rotation angle at each grid cell is its longitude (north) or minus its longitude
+(south); wind speed is unchanged.
+
 ## Argo float data
 
 The [Argo](https://argo.ucsd.edu/) programme supplies in-situ ocean observations. CryoCast grids them onto the 25 km EASE2 grid.
@@ -85,13 +91,6 @@ They contain these variables:
 | `TEMP` | Ocean temperature |
 | `PSAL` | Practical salinity |
 
-ERA5 provides wind as eastward and northward components. After reprojection, the
-`rotate-winds-polar` filter rotates each pair onto the x and y axes of the EASE2 grid,
-so in these datasets `10u`/`u` are the grid-x and `10v`/`v` the grid-y components.
-The rotation angle at each grid cell is its longitude (north) or minus its longitude
-(south); wind speed is unchanged.
-
-Time-varying forcings, computed rather than retrieved:
 If a grid cell has no float profile, its value is `99`, not `NaN`.
 
 ### Find the missing Argo dates
