@@ -231,7 +231,7 @@ wheels = [
 
 [[package]]
 name = "anemoi-datasets"
-version = "0.5.50"
+version = "0.5.52"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anemoi-transform" },
@@ -253,9 +253,9 @@ dependencies = [
     { name = "tqdm" },
     { name = "zarr" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/d9/1f/ccfb2ee662b70e8da3e5db1cb8a08d543b59798a7a19368281ab45e57395/anemoi_datasets-0.5.50.tar.gz", hash = "sha256:88964c4ebe1c1f249b2b0644dbc52418b50486a36679d9f0084e2974287b72c7", size = 2121967, upload-time = "2026-11-05T15:25:11.055Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f3/9e/6a062837cf2176ba97f2f8fb8e2669861a8f7d8cfdff2f49d5d33f73c707/anemoi_datasets-0.5.52.tar.gz", hash = "sha256:19c5b63638e7527dc85b8fe095aa5dafcb7dab98fdf9beba7f7786651c651402", size = 2128070, upload-time = "2026-11-30T10:31:32.317Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/30/bf/14960163e1105307a3257bfc9471f9b62c890b9896eed9bd1c59f1e35c7d/anemoi_datasets-0.5.50-py3-none-any.whl", hash = "sha256:510cf491d717ee48e70416643d480b605b5e9facf3198670d00e15ec64c06cc5", size = 502173, upload-time = "2026-11-05T15:25:09.34Z" },
+    { url = "https://files.pythonhosted.org/packages/01/e1/c104cc402d24781cf8721dd1449c0f71e6ca118edf7f19044d3f31afc490/anemoi_datasets-0.5.52-py3-none-any.whl", hash = "sha256:acd437e0baaa71d6ebb03d852c0d84f882e32eeae3ec770cf5320d21c9254dba", size = 503321, upload-time = "2026-11-30T10:31:30.518Z" },
 ]
 
 [[package]]
@@ -1521,7 +1521,7 @@ notebooks = [
 
 [package.metadata]
 requires-dist = [
-    { name = "anemoi-datasets", specifier = "==0.5.50" },
+    { name = "anemoi-datasets", specifier = "==0.5.52" },
     { name = "anemoi-transform", specifier = "==0.5.2" },
     { name = "anemoi-utils", specifier = "==0.5.14" },
     { name = "argopy", specifier = "==1.5.0" },
