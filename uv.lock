@@ -280,7 +280,7 @@ wheels = [
 
 [[package]]
 name = "anemoi-utils"
-version = "0.5.14"
+version = "0.5.15"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aniso8601" },
@@ -297,9 +297,9 @@ dependencies = [
     { name = "rich" },
     { name = "tqdm" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/7a/6f/e758b84f050fbb8b41fb133cebaab880654180c58b44851f6ad44903d12d/anemoi_utils-0.5.14.tar.gz", hash = "sha256:55e0f2c68893018dbd90486cafba1edf5f94a8d579a5de612d949d36106d059a", size = 187464, upload-time = "2026-10-14T08:15:50.586Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ec/4c/f6b61d18549af09d4bba781c2a9ca05c1302270bdee34676d7493bcbfaa0/anemoi_utils-0.5.15.tar.gz", hash = "sha256:a64f96981fb5504ff3dc88087aef9ee8826fef42903f0a8ee05793187e47b976", size = 196948, upload-time = "2026-12-08T11:06:35.099Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/46/72/2273b1b7d47625372e160e57cef58d5b00ae37882545ad53eee32eeacf29/anemoi_utils-0.5.14-py3-none-any.whl", hash = "sha256:fe83da8e6f3326d18c25926a39e07b2913db2f6bf9066da2bd93975c4d7582ed", size = 121279, upload-time = "2026-10-14T08:15:49.079Z" },
+    { url = "https://files.pythonhosted.org/packages/00/65/9335fbbf88e966a53f2ce7b2ebba28a157f278b03d61bfbd91bff752bdb6/anemoi_utils-0.5.15-py3-none-any.whl", hash = "sha256:de6fe9f32b981f48be1b08cb78c1f77fffb8e242b887573a75e60ae102c4ea55", size = 121405, upload-time = "2026-12-08T11:06:33.82Z" },
 ]
 
 [package.optional-dependencies]
@@ -1523,7 +1523,7 @@ notebooks = [
 requires-dist = [
     { name = "anemoi-datasets", specifier = "==0.5.52" },
     { name = "anemoi-transform", specifier = "==0.5.2" },
-    { name = "anemoi-utils", specifier = "==0.5.14" },
+    { name = "anemoi-utils", specifier = "==0.5.15" },
     { name = "argopy", specifier = "==1.5.0" },
     { name = "cdsapi", specifier = "==0.7.7" },
     { name = "earthkit-data", specifier = "==0.20.0" },
